@@ -48,13 +48,23 @@ AJ.UI = (function () {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200);
   }
-  let bannerT = null;
-  function banner(text, color, dur) {
-    const b = $('#banner');
-    b.textContent = text; b.style.setProperty('--bc', color || '#fff');
-    b.classList.add('show');
-    clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('show'), Math.min(2600, (dur || 2.2) * 1000));
+  // banners are queued so two messages never overlap
+  const bannerQ = [];
+  let bannerBusy = false;
+  function banner(text, color) {
+    if (bannerQ.some(q => q.text === text) || bannerQ.length >= 2) return;
+    bannerQ.push({ text, color });
+    if (!bannerBusy) nextBanner();
   }
+  function nextBanner() {
+    const b = $('#banner'), q = bannerQ.shift();
+    if (!q) { bannerBusy = false; return; }
+    bannerBusy = true;
+    b.textContent = q.text; b.style.setProperty('--bc', q.color || '#fff');
+    b.classList.add('show');
+    setTimeout(() => { b.classList.remove('show'); setTimeout(nextBanner, 400); }, 1900);
+  }
+  function clearBanners() { bannerQ.length = 0; $('#banner').classList.remove('show'); }
 
   // ---------- HUD ----------
   const hudCache = {};
@@ -107,7 +117,7 @@ AJ.UI = (function () {
 
   function pauseQuests(run) {
     const live = S.questLive(run);
-    $('#pauseQuests').innerHTML = live.map(({ def, live: v }) => {
+    $('#pauseQuests').innerHTML = `<div class="q-timer small">Новые задания через <b>${timeLeft()}</b></div>` + live.map(({ def, live: v }) => {
       const f = Math.min(1, v / def.target);
       return `<div class="mq">${esc(def.text)} <small>${fmt(Math.min(v, def.target))}/${fmt(def.target)}</small><div class="bar"><i style="width:${(f * 100).toFixed(0)}%"></i></div></div>`;
     }).join('');
@@ -120,15 +130,19 @@ AJ.UI = (function () {
     if (r.crystals) out.push(`<i class="ic ic-crystal"></i>${r.crystals}`);
     return out.join(' ');
   }
+  function timeLeft() {
+    const s = Math.ceil(S.msLeft() / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
   function renderQuests() {
     const daily = S.ensureDaily();
-    $('#questBody').innerHTML = daily.quests.map(q => {
+    $('#questBody').innerHTML = `<div class="q-timer">Новые задания через <b>${timeLeft()}</b></div>` + daily.quests.map(q => {
       const def = S.questDef(q.id), f = Math.min(1, q.progress / def.target), done = q.progress >= def.target;
       const btn = q.claimed ? `<button class="btn btn-play small off" disabled>Получено</button>` :
         done ? `<button class="btn btn-play small" data-claim="${q.id}">Забрать</button>` :
           `<span class="pg">${fmt(Math.min(q.progress, def.target))} / ${fmt(def.target)}</span>`;
       return `<div class="quest ${q.claimed ? 'done' : ''}"><div><h3>${esc(def.text)}</h3><div class="rw">Награда: ${rewardHTML(def.reward)}</div></div>${btn}<div class="bar"><i style="width:${(f * 100).toFixed(0)}%"></i></div></div>`;
-    }).join('') + `<p class="q-note">Прогресс копится за все забеги дня. Новые задания — завтра.</p>`;
+    }).join('') + `<p class="q-note">Каждые 5 минут — новые задания. Прогресс копится за все забеги, а невыбранные награды за выполненные задания начислятся сами.</p>`;
     refreshWallet();
   }
 
@@ -345,8 +359,8 @@ AJ.UI = (function () {
   }
 
   return {
-    initIcons, currentLook, showScreen, refreshWallet, refreshToggles, toast, banner, updateHud, resetHud, showResults,
-    pauseQuests, renderQuests, renderRecords, openWardrobe, selectCat, onItemClick, onPreviewBtn, drawPreview, sizePreview,
+    initIcons, currentLook, showScreen, refreshWallet, refreshToggles, toast, banner, clearBanners, updateHud, resetHud, showResults,
+    pauseQuests, renderQuests, timeLeft, renderRecords, openWardrobe, selectCat, onItemClick, onPreviewBtn, drawPreview, sizePreview,
     get shopMode() { return shop.mode; },
   };
 })();

@@ -71,6 +71,13 @@
     if (pointers.get(e.pointerId) !== side) { pointers.set(e.pointerId, side); lastDir = side; }
   });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
+  // iPhone: sound may only start from a touch; block pinch-zoom and double-tap zoom
+  document.addEventListener('touchend', () => AJ.Audio.init(), { passive: true });
+  for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault());
+  // installed (home-screen) mode: cache files for offline play; silently skipped where not allowed
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { }
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (mode === 'play') pause(); AJ.Audio.suspend(); }
     else AJ.Audio.resume();
@@ -88,6 +95,7 @@
     });
     mode = 'play';
     UI.resetHud();
+    UI.clearBanners();
     UI.showScreen(null);
     $('#hud').classList.remove('hidden');
     if (!S.data.tutorial) { hintT = 4.5; $('#hint').classList.remove('hidden'); }
@@ -236,6 +244,21 @@
   }
 
   AJ.debug = { get game() { return game; }, get mode() { return mode; }, start: startGame };
+
+  // quests rotate every 5 minutes: keep the visible screens in sync
+  setInterval(() => {
+    S.ensureDaily();
+    const got = S.takeAutoClaimed();
+    if (got) {
+      const parts = [];
+      if (got.coins) parts.push(got.coins + ' монет');
+      if (got.crystals) parts.push(got.crystals + ' кристаллов');
+      UI.toast('Награды за выполненные задания: +' + parts.join(' и +'));
+    }
+    if (mode === 'quests') UI.renderQuests();
+    else if (mode === 'pause' && game) UI.pauseQuests(game.run);
+    else if (mode === 'menu' || mode === 'over') UI.refreshWallet();
+  }, 1000);
 
   // ---------------- boot ----------------
   UI.initIcons();

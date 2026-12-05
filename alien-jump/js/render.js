@@ -32,7 +32,9 @@ AJ.Render = (function () {
 
   // cached additive glow sprites
   const glowCache = {};
+  let glowOff = false; // small DOM icons skip the glow (it would be clipped into a square)
   function glow(c, x, y, r, color, a = 1) {
+    if (glowOff) return;
     let g = glowCache[color];
     if (!g) {
       g = document.createElement('canvas'); g.width = g.height = 64;
@@ -636,8 +638,10 @@ AJ.Render = (function () {
     if (iconURLs[id]) return iconURLs[id];
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const c = cv.getContext('2d'); c.scale(2, 2);
+    glowOff = true;
     if (AJ.POWERS[id]) drawPowerIcon(c, id, 16, 16, 0.95);
     else drawItem(c, { kind: id, x: 16, y: 16, phase: 0, static: true, aid: 'idol' }, 0);
+    glowOff = false;
     return (iconURLs[id] = cv.toDataURL());
   }
 
@@ -778,8 +782,7 @@ AJ.Render = (function () {
     const ny = ((-cam * 0.06) % 900 + 900) % 900;
     glow(c, GW * 0.2, ny - 300, 260, acc, 0.14);
     glow(c, GW * 0.85, ny + 150, 300, acc, 0.12);
-    glow(c, GW * 0.5, ny + 600, 240, AJ.mix(acc, '#ffffff', 0.3), 0.08);
-
+  
     // stars (two parallax depths)
     const starCol = AJ.mix(a.star, b.star, k);
     c.fillStyle = starCol;
@@ -814,7 +817,7 @@ AJ.Render = (function () {
         const side = h01(seed) > 0.5 ? 1 : 0;
         const x = side ? GW - h01(seed + 1) * 70 : h01(seed + 1) * 70;
         const sc = (layer ? 1 : 0.65) * (0.8 + h01(seed + 2) * 0.5);
-        const dim = layer ? 0.36 : 0.2;
+        const dim = layer ? 0.24 : 0.13;
         decoShape(c, id, x, sy, sc, t, seed, dim, side);
       }
     }

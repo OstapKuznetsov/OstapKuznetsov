@@ -27,13 +27,14 @@
       this.pw = { spring: 0, booster: 0, jetpack: 0, shield: 0, magnet: 0, slowmo: 0 };
       this.combo = { n: 0, timer: 0, mult: 1 };
       this.run = { height: 0, score: 0, heightScore: 0, itemScore: 0, coins: 0, crystals: 0, stars: 0, powerups: 0, jumps: 0, stomps: 0, mult: 1, artifacts: [], bonusCoins: 0, secrets: 0 };
-      this.gmul = 1; this.event = null; this.eventT = rand(22, 32);
+      this.gmul = 1; this.event = null; this.eventT = rand(35, 45);
       this.asteroidT = rand(4, 8);
       this.trailT = 0; this.overT = 0;
       this.lastHazardY = 0; this.pathCount = 0; this.artifactSpawned = false;
       this.nextGolden = false;
       this.biomeIndex = 0;
-      this.warp = 0; this.warpCoinT = 0;
+      this.warp = 0; this.warpCoinT = 0; this.lastPowerY = 0;
+      this.lastLandY = 0; this.stallT = 0; this.bestY = 0;
 
       const p = this.player = {
         x: this.GW / 2, y: 0, vx: 0, vy: -C.JUMP_V * 0.8, sx: 1, sy: 1, face: 1,
@@ -91,16 +92,16 @@
         plat.maxX = clamp(x + range, w / 2 + 4, W - w / 2 - 4);
         plat.vx = (chance(0.5) ? 1 : -1) * (45 + 85 * d);
       }
-      if (type === 'normal' && hm > 250 && w >= 64 && chance(0.05 + 0.12 * d)) {
+      if (type === 'normal' && hm > 250 && w >= 64 && chance(0.035 + 0.07 * d)) {
         plat.w = Math.max(w, 72); plat.spikes = chance(0.5) ? 'left' : 'right';
       }
       this.platforms.push(plat);
 
       // ---- collectibles on/around the path ----
-      const pwChance = hm > 25 ? 0.075 - 0.035 * d : 0;
+      const pwChance = hm > 25 && this.genY < this.lastPowerY - 900 ? 0.06 - 0.025 * d : 0;
       if (type === 'golden') {
-        for (let i = 0; i <= 10; i++) {
-          const a = Math.PI + i / 10 * Math.PI;
+        for (let i = 0; i <= 6; i++) {
+          const a = Math.PI + i / 6 * Math.PI;
           this.addItem('coin', clamp(x + Math.cos(a) * 70, 14, W - 14), y - 50 + Math.sin(a) * 70);
         }
         this.addItem('crystal', x, y - 90);
@@ -110,15 +111,16 @@
           ['spring', 0.2], ['shield', 0.2], ['magnet', 0.18], ['booster', 0.15],
           ['jetpack', hm > 80 ? 0.14 : 0], ['slowmo', hm > 300 ? 0.13 : 0],
         ]);
+        this.lastPowerY = y;
         this.addItem('power', x + (plat.spikes === 'left' ? 16 : plat.spikes === 'right' ? -16 : 0), y - 26, { pid, ride: type === 'moving' ? plat : null });
-      } else if (chance(0.4)) {
+      } else if (chance(0.22)) {
         this.addItem('coin', x + (plat.spikes === 'left' ? 16 : plat.spikes === 'right' ? -16 : 0), y - 24, { ride: type === 'moving' ? plat : null });
       }
 
       // coin trail along the jump between platforms
       const dx = wrapDx(prevX, x, W);
-      if (chance(0.32) && Math.abs(dx) < W * 0.45 && n > 2) {
-        const k = Math.floor(rand(3, 6));
+      if (chance(0.15) && Math.abs(dx) < W * 0.45 && n > 2) {
+        const k = Math.floor(rand(3, 5));
         for (let i = 1; i <= k; i++) {
           const f = i / (k + 1);
           const cx = ((prevX + dx * f) % W + W) % W;
@@ -126,16 +128,16 @@
         }
       }
       // coin cluster off the path (risk/reward)
-      if (chance(0.08 + 0.04 * d) && gap > 70) {
+      if (chance(0.03 + 0.02 * d) && gap > 70) {
         const cx = clamp(W - prevX + rand(-40, 40), 40, W - 40), cy = y + gap / 2;
         const shape = Math.floor(rand(0, 3));
-        for (let i = 0; i < 7; i++) {
-          if (shape === 0) { const a = i / 7 * Math.PI * 2; this.addItem('coin', cx + Math.cos(a) * 26, cy + Math.sin(a) * 26); }
+        for (let i = 0; i < 5; i++) {
+          if (shape === 0) { const a = i / 5 * Math.PI * 2; this.addItem('coin', cx + Math.cos(a) * 26, cy + Math.sin(a) * 26); }
           else if (shape === 1) this.addItem('coin', cx - 36 + i * 12, cy - Math.sin(i / 6 * Math.PI) * 16);
           else this.addItem('coin', cx + (i % 2 ? 9 : -9), cy - 36 + i * 12);
         }
       }
-      if (chance(0.07 + 0.03 * d)) this.addItem('star', rand(30, W - 30), y + gap * rand(0.3, 0.7));
+      if (chance(0.03 + 0.015 * d)) this.addItem('star', rand(30, W - 30), y + gap * rand(0.3, 0.7));
       if (hm > 60 && chance(0.02 + 0.025 * d)) this.addItem('crystal', rand(30, W - 30), y + gap * 0.5);
       if (hm > 150 && this.player.lives < C.LIVES && chance(0.012)) this.addItem('heart', rand(40, W - 40), y + gap * 0.5);
       if (hm > 300 && !this.artifactSpawned && chance(0.006)) {
@@ -146,7 +148,7 @@
       }
 
       // ---- extra platforms (helpers and decoys) ----
-      const extraChance = n < 25 ? 0.75 : 0.12 + 0.5 * (1 - d);
+      const extraChance = n < 20 ? 0.45 : 0.08 + 0.32 * (1 - d);
       if (gap > 46 && chance(extraChance)) {
         const ey = rand(y + 22, prevY - 22);
         let ex = -1;
@@ -157,7 +159,7 @@
         if (ex > 0) {
           const fragile = hm > 70 && chance(0.18 + 0.4 * d);
           const ep = { x: ex, y: ey, w: Math.round(rand(58, 74)), type: fragile ? 'fragile' : 'normal', crack: 0 };
-          if (!fragile && hm > 400 && chance(0.1 + 0.18 * d) && ey < this.lastHazardY - 200) {
+          if (!fragile && hm > 400 && !this.event && chance(0.08 + 0.12 * d) && ey < this.lastHazardY - 420) {
             ep.w = 86; ep.x = clamp(ep.x, 46, W - 46);
             this.hazards.push({ type: 'blob', plat: ep, x: ep.x, y: ey, dir: chance(0.5) ? 1 : -1, speed: 28 + 30 * d, phase: Math.random() * 6 });
             this.lastHazardY = ey;
@@ -169,25 +171,25 @@
       }
 
       // ---- secret platform ----
-      if (hm > 100 && chance(0.03) && gap > 60) {
+      if (hm > 100 && chance(0.012) && gap > 60) {
         const sx = chance(0.5) ? 38 : W - 38, sy = y + gap / 2;
         if (Math.abs(wrapDx(sx, x, W)) > 80) {
           this.platforms.push({ x: sx, y: sy, w: 60, type: 'secret', reveal: 0.08, found: false });
           this.addItem('crystal', sx, sy - 70);
-          for (let i = 0; i < 6; i++) this.addItem('coin', sx + (i % 3 - 1) * 16, sy - 22 - Math.floor(i / 3) * 18);
+          for (let i = 0; i < 3; i++) this.addItem('coin', sx + (i - 1) * 16, sy - 22);
         }
       }
 
       // ---- hazards in the gap ----
-      const hzChance = hm > 150 ? 0.03 + 0.2 * d : 0;
-      if (chance(hzChance) && y < this.lastHazardY - 230 - 120 * (1 - d)) {
+      const hzChance = hm > 200 && !this.event ? 0.03 + 0.17 * d : 0;
+      if (chance(hzChance) && y < this.lastHazardY - 420 - 250 * (1 - d)) {
         const kinds = [['ufo', 1]];
         if (hm > 600) kinds.push(['electric', 0.8]);
         if (hm > 1000 && (this.lastType === 'normal' || this.lastType === 'moving')) kinds.push(['laser', 0.7]);
         const kind = pickWeighted(kinds);
         const hy = y + gap * 0.5;
         if (kind === 'ufo') {
-          this.hazards.push({ type: 'ufo', x: rand(40, W - 40), y: hy, baseY: hy, vx: (chance(0.5) ? 1 : -1) * (45 + 70 * d), phase: Math.random() * 6 });
+          this.hazards.push({ type: 'ufo', x: rand(40, W - 40), y: hy, baseY: hy, vx: (chance(0.5) ? 1 : -1) * (35 + 55 * d), phase: Math.random() * 6 });
           this.lastHazardY = hy;
         } else if (kind === 'electric') {
           const len = rand(100, 140);
@@ -266,6 +268,7 @@
       this.run.score = Math.floor(this.run.heightScore + this.run.itemScore);
 
       this.generate();
+      if (this.state === 'play') this.checkStall(dt);
       this.updateWorld(dt, ts);
       if (this.state === 'play') this.updateEvents(dt, ts);
       this.updateFx(dt);
@@ -275,11 +278,12 @@
       const p = this.player, W = this.GW, pw = this.pw;
       // ---- horizontal control ----
       if (this.state === 'play' || this.state === 'falling') {
+        const target = dir * C.MAX_VX;
         if (p.iceT > 0) {
+          // on ice the alien slides: control is weak for a moment, not gone
           p.iceT -= dt;
-          p.vx *= (1 - dt * 0.3);
+          p.vx += (target - p.vx) * Math.min(1, C.CONTROL * 0.18 * dt);
         } else {
-          const target = dir * C.MAX_VX;
           p.vx += (target - p.vx) * Math.min(1, C.CONTROL * dt);
         }
         if (dir) p.face = dir;
@@ -288,14 +292,14 @@
       const flying = pw.jetpack > 0 || this.warp > 0;
       if (pw.jetpack > 0 && !p.dead) {
         p.vy += (-1150 - p.vy) * Math.min(1, dt * 5);
-        if (Math.random() < 0.9) this.emitJet();
+        if (Math.random() < 0.6) this.emitJet();
       } else if (this.warp > 0) {
         this.warp -= dt;
         p.vy = -1750;
         if (Math.random() < 0.7) this.part({ x: p.x + rand(-40, 40), y: p.y + rand(-80, 60), vx: 0, vy: 400, life: 0.4, size: rand(2, 5), color: chance(0.5) ? '#c77dff' : '#59f0ff', add: true });
         // spawn a column of coins ahead to collect while warping
         this.warpCoinT = (this.warpCoinT || 0) - dt;
-        if (this.warpCoinT <= 0) { this.warpCoinT = 0.05; this.addItem('coin', clamp(p.x + rand(-20, 20), 14, W - 14), p.y - 260); }
+        if (this.warpCoinT <= 0) { this.warpCoinT = 0.13; this.addItem('coin', clamp(p.x + rand(-20, 20), 14, W - 14), p.y - 260); }
         if (this.warp <= 0) { this.warp = 0; p.vy = -C.JUMP_V; }
       } else {
         p.vy += C.GRAVITY * this.gmul * dt;
@@ -329,7 +333,7 @@
 
       // ---- trail cosmetic ----
       this.trailT -= dt;
-      if (this.trailT <= 0 && !p.dead) { this.trailT = 0.03; this.emitTrail(); }
+      if (this.trailT <= 0 && !p.dead) { this.trailT = 0.055; this.emitTrail(); }
 
       // ---- death checks ----
       if (this.state === 'play' && p.y - 70 > this.cam + this.GH) {
@@ -363,6 +367,7 @@
 
     land(pl) {
       const p = this.player, pw = this.pw;
+      this.lastLandY = pl.y;
       if (pl.type === 'fragile') {
         pl.broken = true; pl.breakT = 0;
         AJ.Audio.play('breakp');
@@ -376,7 +381,7 @@
       if (pl.type === 'vanish' && pl.crack === 0) { pl.crack = 0.001; AJ.Audio.play('crack'); }
       if (pl.type === 'secret' && !pl.found) {
         pl.found = true; pl.reveal = 1; this.run.secrets++;
-        this.banner('Секретная платформа!', '#ff9ff3'); AJ.Audio.play('secret');
+        this.text('Секрет!', p.x, p.y - 90, '#ff9ff3', 18); AJ.Audio.play('secret');
         this.addPoints(300, p.x, p.y - 70);
       }
       if (pl.spikes) {
@@ -393,8 +398,8 @@
       p.vy = -v;
       p.sx = 1.32; p.sy = 0.68;
       if (pl.type === 'ice') {
-        p.iceT = 0.55;
-        p.vx = (Math.abs(p.vx) < 60 ? p.face * 150 : p.vx * 1.25);
+        p.iceT = 0.4;
+        p.vx = (Math.abs(p.vx) < 60 ? p.face * 90 : p.vx * 1.15);
         p.vx = clamp(p.vx, -C.MAX_VX * 1.1, C.MAX_VX * 1.1);
         sound = 'ice';
         for (let i = 0; i < 10; i++) this.part({ x: p.x, y: pl.y, vx: rand(-40, 40) - p.vx * 0.3, vy: rand(-120, -20), g: 300, life: 0.6, size: rand(1.5, 3.5), color: '#e6fbff', shape: 'star', add: true });
@@ -403,6 +408,24 @@
       this.run.jumps++;
       this.emitJumpFx(p.x, pl.y);
       return true;
+    }
+
+    // If the player keeps bouncing without climbing and nothing usable is in reach
+    // (e.g. they missed after a vanishing platform), add a rescue platform.
+    checkStall(dt) {
+      const p = this.player;
+      if (p.y < this.bestY - 5) { this.bestY = p.y; this.stallT = 0; return; }
+      this.stallT += dt;
+      if (this.stallT < 3.5 || p.vy >= 0) return;
+      const base = this.lastLandY;
+      const reach = this.platforms.some(pl => !pl.gone && !pl.broken && pl.type !== 'fragile' && pl.spikes !== 'full' &&
+        base - pl.y > 15 && base - pl.y < C.APEX * 0.8);
+      this.stallT = 0;
+      if (reach) return;
+      const W = this.GW, y = base - 110;
+      const x = clamp(p.x + rand(-60, 60), 44, W - 44);
+      this.platforms.push({ x, y, w: 76, type: 'normal', crack: 0 });
+      for (let i = 0; i < 12; i++) this.part({ x: x + rand(-38, 38), y: y + 7, vx: rand(-30, 30), vy: rand(-60, -10), life: 0.7, size: rand(2, 4), color: '#bfffd0', shape: 'star', add: true });
     }
 
     hurt() {
@@ -492,7 +515,7 @@
             if (vulnerable && !h.dead) {
               const dx = wrapDx(h.x, p.x, W);
               if (p.vy > 0 && Math.abs(dx) < 30 && p.y > h.y - 16 && p.y < h.y + 6) this.stomp(h);
-              else if (Math.abs(dx) < 30 + 9 && Math.abs(pcy - h.y) < 9 + 20) this.hurt();
+              else if (Math.abs(dx) < 24 + 8 && Math.abs(pcy - h.y) < 8 + 17) this.hurt();
             }
             break;
           }
@@ -547,14 +570,17 @@
         this.asteroidT -= dt * ts;
         if (this.asteroidT <= 0) {
           const d = diff(this.run.height);
-          this.asteroidT = rand(6, 11) - 3.5 * d;
-          const tx = clamp(p.x + rand(-90, 90), 30, W - 30);
-          this.warnings.push({ x: tx, t: 1.2 });
+          this.asteroidT = rand(9, 15) - 4 * d;
+          const busy = this.hazards.filter(h => !h.dead && h.y > this.cam && h.y < this.cam + this.GH).length >= 2;
+          if (!this.event && !busy) {
+            const tx = clamp(p.x + rand(-90, 90), 30, W - 30);
+            this.warnings.push({ x: tx, t: 1.2 });
+            AJ.Audio.play('warn');
+          }
         }
       }
       for (const w of this.warnings) {
         w.t -= dt * ts;
-        if (Math.floor(w.t * 8) !== Math.floor((w.t + dt) * 8)) AJ.Audio.play('warn');
         if (w.t <= 0) {
           w.gone = true;
           const verts = []; for (let i = 0; i < 9; i++) verts.push([i / 9 * Math.PI * 2, rand(13, 19)]);
@@ -608,12 +634,12 @@
         }
       }
       // pickup sparkle
-      const n = it.kind === 'coin' ? 6 : 14;
+      const n = it.kind === 'coin' ? 3 : 8;
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2, s = rand(60, 180);
         this.part({ x: it.x, y: it.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.45, size: rand(1.5, 3.5), color: col, shape: it.kind === 'coin' ? 'circle' : 'star', add: true });
       }
-      this.part({ x: it.x, y: it.y, life: 0.3, size: 6, grow: 90, color: col, shape: 'ring' });
+      if (it.kind !== 'coin') this.part({ x: it.x, y: it.y, life: 0.3, size: 6, grow: 90, color: col, shape: 'ring' });
     }
 
     activatePower(pid) {
@@ -641,7 +667,7 @@
       }
       const pts = Math.round(base * (isItem ? cb.mult : 1));
       this.run.itemScore += pts;
-      if (base >= 50 || cb.mult > 1) this.text('+' + pts, x, y, '#ffffff', 14);
+      if (base >= 150) this.text('+' + pts, x, y, '#ffffff', 14);
     }
 
     // ---------------- random events ----------------
@@ -651,7 +677,7 @@
         e.t -= dt;
         if (e.type === 'rain') {
           e.spawn -= dt;
-          if (e.spawn <= 0) { e.spawn = 0.09; this.addItem('coin', rand(16, this.GW - 16), this.cam - 20, { vy: 170 }); }
+          if (e.spawn <= 0) { e.spawn = 0.28; this.addItem('coin', rand(16, this.GW - 16), this.cam - 20, { vy: 170 }); }
         }
         if (e.t <= 0) {
           if (e.type === 'gravity') this.gmul = 1;
@@ -663,10 +689,10 @@
       if (this.run.height < 120) return;
       this.eventT -= dt;
       if (this.eventT > 0) return;
-      this.eventT = rand(28, 45);
+      this.eventT = rand(45, 65);
       const type = pickWeighted([['rain', 1], ['gravity', 0.8], ['golden', 0.9], ['portal', this.run.height > 300 ? 0.45 : 0]]);
       AJ.Audio.play('event');
-      if (type === 'rain') { this.event = { type, t: 6, spawn: 0 }; this.banner('Космический дождь из монет!', '#ffd23f', 6); }
+      if (type === 'rain') { this.event = { type, t: 5, spawn: 0 }; this.banner('Космический дождь из монет!', '#ffd23f', 6); }
       else if (type === 'gravity') { this.event = { type, t: 7 }; this.gmul = 0.6; this.banner('Гравитационная аномалия!', '#b48cff', 7); }
       else if (type === 'golden') { this.nextGolden = true; this.banner('Золотая платформа впереди!', '#ffc832'); }
       else if (type === 'portal') {
@@ -679,11 +705,16 @@
 
     // ---------------- effects ----------------
     part(o) {
-      if (this.parts.length > 450) return;
+      if (this.parts.length > 220) return;
       o.max = o.life; o.vx = o.vx || 0; o.vy = o.vy || 0;
       this.parts.push(o);
     }
-    text(s, x, y, color, size) { this.texts.push({ s, x, y, color, size: size || 14, life: 1 }); }
+    text(s, x, y, color, size) {
+      if (this.texts.length >= 3) this.texts.shift();
+      const half = s.length * (size || 14) * 0.3 + 6;
+      x = clamp(x, half, this.GW - half);
+      this.texts.push({ s, x, y, color, size: size || 14, life: 1 });
+    }
     burst(x, y, color, n) {
       for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s = rand(80, 220); this.part({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 300, life: 0.6, size: rand(2, 4), color, add: true }); }
     }

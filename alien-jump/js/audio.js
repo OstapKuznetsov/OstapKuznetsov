@@ -9,7 +9,7 @@ AJ.Audio = (function () {
   const lastPlayed = {};
 
   function init() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+    if (ctx) { if (ctx.state !== 'running') ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     ctx = new AC();
@@ -182,6 +182,6 @@ AJ.Audio = (function () {
     setTempo(m) { tempoMul = m; },
     duck(v) { if (musicBus && musicOn) musicBus.gain.setTargetAtTime(v ? 0.15 : 0.42, ctx.currentTime, 0.2); },
     suspend() { if (ctx && ctx.state === 'running') ctx.suspend(); },
-    resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); },
+    resume() { if (ctx && ctx.state !== 'running') ctx.resume(); },
   };
 })();

@@ -35,30 +35,43 @@ AJ.Save = (function () {
     try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { /* ignore */ }
   }
 
-  // ---- daily quests: 3 per local day, chosen by a date seed ----
+  // ---- quests: a new set of 3 every AJ.QUEST_PERIOD (5 min), never the same as the previous set ----
   function today() {
     const d = new Date();
     return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
   }
+  function period() { return Math.floor(Date.now() / AJ.QUEST_PERIOD); }
+  function msLeft() { return AJ.QUEST_PERIOD - (Date.now() % AJ.QUEST_PERIOD); }
+  let autoClaimed = null; // rewards credited for finished-but-unclaimed quests of an expired set
   function ensureDaily() {
-    const t = today();
-    if (data.daily && data.daily.date === t) return data.daily;
-    let seed = 0;
-    for (const ch of t) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    const p = period();
+    if (data.daily && data.daily.period === p) return data.daily;
+    // credit finished quests the player didn't claim in time, so nothing is lost
+    if (data.daily && data.daily.quests) {
+      const got = { coins: 0, crystals: 0 };
+      for (const q of data.daily.quests) {
+        const def = questDef(q.id);
+        if (def && !q.claimed && q.progress >= def.target) { got.coins += def.reward.coins || 0; got.crystals += def.reward.crystals || 0; }
+      }
+      if (got.coins || got.crystals) { data.coins += got.coins; data.crystals += got.crystals; autoClaimed = got; }
+    }
+    const prev = new Set(data.daily && data.daily.quests ? data.daily.quests.map(q => q.id) : []);
+    let seed = (p * 2654435761) >>> 0;
     const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-    const pool = AJ.QUEST_POOL.slice();
-    const picked = [];
-    const usedStats = new Set();
+    let pool = AJ.QUEST_POOL.filter(q => !prev.has(q.id));
+    if (pool.length < 3) pool = AJ.QUEST_POOL.slice();
+    const picked = [], usedStats = new Set();
     while (picked.length < 3 && pool.length) {
       const q = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
       if (usedStats.has(q.stat)) continue;
       usedStats.add(q.stat);
       picked.push({ id: q.id, progress: 0, claimed: false });
     }
-    data.daily = { date: t, quests: picked };
+    data.daily = { period: p, quests: picked };
     write();
     return data.daily;
   }
+  function takeAutoClaimed() { const a = autoClaimed; autoClaimed = null; return a; }
   function questDef(id) { return AJ.QUEST_POOL.find(q => q.id === id); }
 
   // apply a finished run's numbers; returns list of newly completed quest defs
@@ -137,5 +150,5 @@ AJ.Save = (function () {
 
   function reset() { data = fresh(); write(); }
 
-  return { get data() { return data; }, write, ensureDaily, questDef, questLive, claim, finishRun, addArtifact, isOwned, buy, equip, reset };
+  return { get data() { return data; }, write, ensureDaily, msLeft, takeAutoClaimed, questDef, questLive, claim, finishRun, addArtifact, isOwned, buy, equip, reset };
 })();

@@ -146,18 +146,22 @@ AJ.BIOMES = [
 ];
 
 // ---------- daily quests ----------
+AJ.QUEST_PERIOD = 5 * 60 * 1000; // a fresh set of quests every 5 minutes
 AJ.QUEST_POOL = [
-  { id: 'coins100', text: 'Собери 100 монет', stat: 'coins', target: 100, mode: 'sum', reward: { coins: 150 } },
-  { id: 'coins300', text: 'Собери 300 монет', stat: 'coins', target: 300, mode: 'sum', reward: { crystals: 5 } },
-  { id: 'h500', text: 'Достигни высоты 500 м', stat: 'height', target: 500, mode: 'max', reward: { coins: 200 } },
-  { id: 'h1000', text: 'Достигни высоты 1000 м', stat: 'height', target: 1000, mode: 'max', reward: { crystals: 6 } },
-  { id: 'pw3', text: 'Используй 3 бонуса', stat: 'powerups', target: 3, mode: 'sum', reward: { coins: 120 } },
-  { id: 'pw8', text: 'Используй 8 бонусов', stat: 'powerups', target: 8, mode: 'sum', reward: { crystals: 4 } },
-  { id: 'jumps20', text: 'Соверши 20 прыжков', stat: 'jumps', target: 20, mode: 'sum', reward: { coins: 60 } },
-  { id: 'jumps300', text: 'Соверши 300 прыжков', stat: 'jumps', target: 300, mode: 'sum', reward: { coins: 180 } },
-  { id: 'stomp3', text: 'Победи 3 врагов прыжком сверху', stat: 'stomps', target: 3, mode: 'sum', reward: { coins: 150 } },
-  { id: 'cry5', text: 'Найди 5 кристаллов', stat: 'crystals', target: 5, mode: 'sum', reward: { coins: 200 } },
-  { id: 'stars10', text: 'Собери 10 звёзд', stat: 'stars', target: 10, mode: 'sum', reward: { coins: 150 } },
-  { id: 'combo3', text: 'Набери комбо-множитель x3', stat: 'mult', target: 3, mode: 'max', reward: { crystals: 3 } },
-  { id: 'games3', text: 'Сыграй 3 забега', stat: 'games', target: 3, mode: 'sum', reward: { coins: 100 } },
+  { id: 'coins30', text: 'Собери 30 монет', stat: 'coins', target: 30, mode: 'sum', reward: { coins: 40 } },
+  { id: 'coins80', text: 'Собери 80 монет', stat: 'coins', target: 80, mode: 'sum', reward: { crystals: 2 } },
+  { id: 'h300', text: 'Достигни высоты 300 м', stat: 'height', target: 300, mode: 'max', reward: { coins: 50 } },
+  { id: 'h700', text: 'Достигни высоты 700 м', stat: 'height', target: 700, mode: 'max', reward: { crystals: 2 } },
+  { id: 'h1200', text: 'Достигни высоты 1200 м', stat: 'height', target: 1200, mode: 'max', reward: { crystals: 4 } },
+  { id: 'pw2', text: 'Используй 2 бонуса', stat: 'powerups', target: 2, mode: 'sum', reward: { coins: 50 } },
+  { id: 'pw5', text: 'Используй 5 бонусов', stat: 'powerups', target: 5, mode: 'sum', reward: { crystals: 2 } },
+  { id: 'jumps20', text: 'Соверши 20 прыжков', stat: 'jumps', target: 20, mode: 'sum', reward: { coins: 25 } },
+  { id: 'jumps120', text: 'Соверши 120 прыжков', stat: 'jumps', target: 120, mode: 'sum', reward: { coins: 70 } },
+  { id: 'stomp1', text: 'Победи врага прыжком сверху', stat: 'stomps', target: 1, mode: 'sum', reward: { coins: 60 } },
+  { id: 'stomp3', text: 'Победи 3 врагов прыжком сверху', stat: 'stomps', target: 3, mode: 'sum', reward: { crystals: 3 } },
+  { id: 'cry2', text: 'Найди 2 кристалла', stat: 'crystals', target: 2, mode: 'sum', reward: { coins: 70 } },
+  { id: 'stars3', text: 'Собери 3 звезды', stat: 'stars', target: 3, mode: 'sum', reward: { coins: 60 } },
+  { id: 'combo2', text: 'Набери комбо-множитель x2', stat: 'mult', target: 2, mode: 'max', reward: { coins: 60 } },
+  { id: 'combo3', text: 'Набери комбо-множитель x3', stat: 'mult', target: 3, mode: 'max', reward: { crystals: 2 } },
+  { id: 'games2', text: 'Сыграй 2 забега', stat: 'games', target: 2, mode: 'sum', reward: { coins: 40 } },
 ];
