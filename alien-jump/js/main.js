@@ -87,7 +87,7 @@
   function startGame() {
     AJ.Audio.init();
     AJ.Audio.duck(false);
-    AJ.Audio.setProgression(0); AJ.Audio.setTempo(1);
+    AJ.Audio.setTrack(0);
     pointers.clear();
     game = new AJ.Game(GH, UI.currentLook(), {
       banner: (t, c, d) => UI.banner(t, c, d),
@@ -127,7 +127,7 @@
     UI.showScreen(null);
   }
   function toMenu() {
-    AJ.Audio.jet(false); AJ.Audio.duck(false);
+    AJ.Audio.jet(false); AJ.Audio.duck(false); AJ.Audio.setTrack(AJ.Audio.MENU_TRACK);
     game = null; mode = 'menu';
     $('#hud').classList.add('hidden');
     UI.refreshWallet(); UI.refreshToggles();

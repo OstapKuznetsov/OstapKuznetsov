@@ -1,5 +1,5 @@
 // Alien Jump — offline cache so the installed game works without a connection.
-const CACHE = 'alien-jump-v2';
+const CACHE = 'alien-jump-v3';
 const FILES = ['./', './index.html', './css/style.css', './manifest.webmanifest',
   './js/data.js', './js/storage.js', './js/audio.js', './js/render.js', './js/game.js', './js/ui.js', './js/main.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];

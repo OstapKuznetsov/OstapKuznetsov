@@ -261,8 +261,7 @@
           this.biomeIndex = bi;
           const b = AJ.BIOMES[bi % AJ.BIOMES.length];
           this.banner(b.name, b.accent);
-          AJ.Audio.setProgression(bi);
-          AJ.Audio.setTempo(Math.min(1.25, 1 + bi * 0.04));
+          AJ.Audio.setTrack(bi % AJ.Audio.WORLD_TRACKS);
         }
       }
       this.run.score = Math.floor(this.run.heightScore + this.run.itemScore);
