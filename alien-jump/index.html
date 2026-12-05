@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1530">
+<title>Alien Jump</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="side side-l" aria-hidden="true">
+    <h2>Управление</h2>
+    <p><kbd>←</kbd> <kbd>→</kbd> или <kbd>A</kbd> <kbd>D</kbd> — движение</p>
+    <p><kbd>Esc</kbd> или <kbd>P</kbd> — пауза</p>
+    <p>Прыжки — автоматически при приземлении. Уходи за край экрана — появишься с другой стороны.</p>
+  </aside>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+
+    <!-- ===== HUD ===== -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hud-left">
+          <div id="hHeight" class="h-height">0<small>м</small></div>
+          <div id="hScore" class="h-score">0</div>
+        </div>
+        <div class="hud-right">
+          <div class="pill"><i class="ic ic-coin"></i><span id="hCoins">0</span></div>
+          <div class="pill"><i class="ic ic-crystal"></i><span id="hCrystals">0</span></div>
+          <button id="btnPause" class="icon-btn" aria-label="Пауза"><span></span><span></span></button>
+        </div>
+      </div>
+      <div class="hud-row2">
+        <div id="hLives" class="lives"></div>
+        <div id="hBest" class="h-best">Рекорд 0 м</div>
+      </div>
+      <div id="hPowers" class="powers"></div>
+      <div id="hCombo" class="combo hidden"><b>x1</b><i><em></em></i></div>
+      <div id="banner" class="banner"></div>
+      <div id="hint" class="hint hidden">
+        <div class="hint-half">◀<br><span>Удерживай слева</span></div>
+        <div class="hint-half">▶<br><span>Удерживай справа</span></div>
+        <p class="hint-keys">На компьютере: ← → или A / D</p>
+      </div>
+    </div>
+
+    <!-- ===== MAIN MENU ===== -->
+    <section id="scrMenu" class="screen menu">
+      <div class="menu-top">
+        <h1 class="logo"><span>Alien</span><span>Jump</span></h1>
+        <div class="menu-best">Рекорд: <b id="mBest">0 м</b> · <i class="ic ic-coin"></i><b id="mCoins">0</b> · <i class="ic ic-crystal"></i><b id="mCrystals">0</b></div>
+      </div>
+      <div class="menu-bottom">
+        <button class="btn btn-play" data-act="play">Играть</button>
+        <div class="menu-grid">
+          <button class="btn btn-2" data-act="shop">Магазин</button>
+          <button class="btn btn-2" data-act="char">Персонаж</button>
+          <button class="btn btn-2" data-act="records">Рекорды</button>
+          <button class="btn btn-2" data-act="quests">Задания<span id="qBadge" class="badge hidden">!</span></button>
+        </div>
+        <div class="toggles">
+          <button class="tog" data-tog="sound"><span>Звук</span><b></b></button>
+          <button class="tog" data-tog="music"><span>Музыка</span><b></b></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== PAUSE ===== -->
+    <section id="scrPause" class="screen modal hidden">
+      <div class="card">
+        <h2>Пауза</h2>
+        <div id="pauseQuests" class="mini-quests"></div>
+        <button class="btn btn-play" data-act="resume">Продолжить</button>
+        <button class="btn btn-2" data-act="restart">Начать заново</button>
+        <button class="btn btn-2" data-act="menu">Главное меню</button>
+        <div class="toggles">
+          <button class="tog" data-tog="sound"><span>Звук</span><b></b></button>
+          <button class="tog" data-tog="music"><span>Музыка</span><b></b></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== RESULTS ===== -->
+    <section id="scrOver" class="screen modal hidden">
+      <div class="card over">
+        <div id="oRecord" class="record-badge hidden">Новый рекорд!</div>
+        <h2 id="oTitle">Полёт окончен</h2>
+        <div class="o-height"><b id="oHeight">0</b><span>метров</span></div>
+        <div class="o-stats">
+          <div><span>Очки</span><b id="oScore">0</b></div>
+          <div><span>Монеты</span><b><i class="ic ic-coin"></i><em id="oCoins">0</em></b></div>
+          <div><span>Кристаллы</span><b><i class="ic ic-crystal"></i><em id="oCrystals">0</em></b></div>
+          <div><span>Бонусы</span><b id="oPowers">0</b></div>
+          <div><span>Прыжки</span><b id="oJumps">0</b></div>
+          <div><span>Лучший комбо</span><b id="oMult">x1</b></div>
+        </div>
+        <div id="oQuests" class="o-quests"></div>
+        <button class="btn btn-play" data-act="play">Играть снова</button>
+        <div class="row2">
+          <button class="btn btn-2" data-act="shop">Магазин</button>
+          <button class="btn btn-2" data-act="menu">Меню</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== SHOP / CHARACTER ===== -->
+    <section id="scrShop" class="screen panel hidden">
+      <header class="p-head">
+        <button class="back" data-act="back" aria-label="Назад">‹</button>
+        <h2 id="shopTitle">Магазин</h2>
+        <div class="wallet"><span><i class="ic ic-coin"></i><b class="wCoins">0</b></span><span><i class="ic ic-crystal"></i><b class="wCrystals">0</b></span></div>
+      </header>
+      <div class="preview">
+        <canvas id="previewCv"></canvas>
+        <div class="pv-info">
+          <h3 id="pvName">Зиб</h3>
+          <p id="pvDesc"></p>
+          <button id="pvBtn" class="btn btn-play small">Надето</button>
+        </div>
+      </div>
+      <nav id="shopTabs" class="tabs"></nav>
+      <div id="shopGrid" class="grid"></div>
+    </section>
+
+    <!-- ===== RECORDS ===== -->
+    <section id="scrRecords" class="screen panel hidden">
+      <header class="p-head">
+        <button class="back" data-act="back" aria-label="Назад">‹</button>
+        <h2>Рекорды</h2>
+        <div></div>
+      </header>
+      <div class="p-body" id="recBody"></div>
+    </section>
+
+    <!-- ===== QUESTS ===== -->
+    <section id="scrQuests" class="screen panel hidden">
+      <header class="p-head">
+        <button class="back" data-act="back" aria-label="Назад">‹</button>
+        <h2>Задания дня</h2>
+        <div class="wallet"><span><i class="ic ic-coin"></i><b class="wCoins">0</b></span><span><i class="ic ic-crystal"></i><b class="wCrystals">0</b></span></div>
+      </header>
+      <div class="p-body" id="questBody"></div>
+    </section>
+
+    <div id="toast" class="toast"></div>
+  </div>
+
+  <aside class="side side-r" aria-hidden="true">
+    <h2>Советы</h2>
+    <p>Собирай предметы подряд — растёт множитель очков.</p>
+    <p>Прыгай врагам на голову, чтобы победить их.</p>
+    <p>Хрупкие коричневые платформы ломаются сразу — не верь им!</p>
+  </aside>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
