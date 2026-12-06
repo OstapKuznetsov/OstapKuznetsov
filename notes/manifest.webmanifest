@@ -1,0 +1,16 @@
+{
+  "name": "Zeszyt — notatki na iPadzie",
+  "short_name": "Zeszyt",
+  "description": "Odręczne notatki na lekcjach: pióro, zakreślacz, gumka, lasso, kształty, tekst, obrazy, eksport do PDF",
+  "lang": "pl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f4f0",
+  "theme_color": "#f5f4f0",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

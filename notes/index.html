@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Zeszyt">
+<meta name="theme-color" content="#f5f4f0">
+<title>Zeszyt</title>
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ============ BIBLIOTEKA ============ -->
+<div id="library" class="screen">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><img src="icons/icon-192.png" alt=""><span>Zeszyt</span></div>
+    <nav id="nav"></nav>
+    <div class="side-bottom">
+      <button class="nav-item" id="btnSettings"><i data-i="settings"></i><span>Ustawienia</span></button>
+      <div class="storage" id="storage"></div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <main class="lib-main" id="libMain">
+    <header class="lib-head">
+      <button class="icon-btn narrow-only" id="btnMenu" aria-label="Menu"><i data-i="menu"></i></button>
+      <div class="lib-title"><h1 id="libTitle">Wszystkie zeszyty</h1><span class="muted" id="libCount"></span></div>
+      <div class="spacer"></div>
+      <label class="search"><i data-i="search"></i><input id="search" type="search" placeholder="Szukaj" autocomplete="off"></label>
+      <button class="icon-btn" id="btnSort" aria-label="Sortowanie"><i data-i="sort"></i></button>
+      <button class="primary" id="btnNew"><i data-i="plus"></i><span>Nowy</span></button>
+    </header>
+    <div id="installHint" class="hint" hidden></div>
+    <div id="trashBar" class="trash-bar" hidden><span>Zeszyty w koszu można przywrócić.</span><button class="ghost danger" id="btnEmptyTrash">Opróżnij kosz</button></div>
+    <div class="grid" id="grid"></div>
+    <div class="empty" id="empty" hidden></div>
+  </main>
+</div>
+
+<!-- ============ EDYTOR ============ -->
+<div id="editor" class="screen" hidden>
+  <header class="ed-bar">
+    <div class="ed-left">
+      <button class="back-btn" id="edBack"><i data-i="back"></i><span>Zeszyty</span></button>
+      <button class="ed-title" id="edTitle"></button>
+    </div>
+    <div class="tools" id="tools"></div>
+    <div class="ed-right">
+      <button class="icon-btn" id="btnUndo" aria-label="Cofnij"><i data-i="undo"></i></button>
+      <button class="icon-btn" id="btnRedo" aria-label="Ponów"><i data-i="redo"></i></button>
+      <span class="sep"></span>
+      <button class="icon-btn" id="btnPages" aria-label="Strony"><i data-i="grid"></i></button>
+      <button class="icon-btn" id="btnAddPage" aria-label="Dodaj stronę"><i data-i="pageAdd"></i></button>
+      <button class="icon-btn" id="btnMore" aria-label="Więcej"><i data-i="more"></i></button>
+    </div>
+  </header>
+  <div class="ed-body">
+    <aside class="pages-panel" id="pagesPanel" hidden>
+      <div class="pp-head"><b>Strony</b> <span class="muted" id="ppCount"></span><div class="spacer"></div><button class="icon-btn sm" id="ppClose"><i data-i="close"></i></button></div>
+      <div class="pp-list" id="ppList"></div>
+    </aside>
+    <div class="viewport" id="viewport">
+      <div class="world" id="world"></div>
+      <canvas id="overlay"></canvas>
+      <div class="tool-opts" id="toolOpts"></div>
+      <div class="sel-menu" id="selMenu" hidden></div>
+      <div class="page-ind" id="pageInd">1 / 1</div>
+    </div>
+  </div>
+</div>
+
+<div id="layer"></div>
+<div id="toast" class="toast" hidden></div>
+<input type="file" id="fileImage" accept="image/*" hidden>
+<input type="file" id="fileBackup" accept=".json,application/json" hidden>
+
+<script src="js/icons.js"></script>
+<script src="js/db.js"></script>
+<script src="js/paper.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/library.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
