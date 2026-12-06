@@ -1,0 +1,52 @@
+// Paper types. A page is 1000 × 1414 world units (A4 proportions).
+const PW = 1000, PH = 1414;
+const Paper = (() => {
+  const LINE = 42, TOP = 126, MARGIN = 104, CELL = 25, DOT = 32;
+  const C = { line: '#cddbe9', margin: '#f2b3b8', grid: '#dbe3ec', dot: '#b9c1cb' };
+  const types = [
+    { id: 'lined', name: 'Linie' },
+    { id: 'grid', name: 'Kratka' },
+    { id: 'dots', name: 'Kropki' },
+    { id: 'blank', name: 'Czysta kartka' },
+  ];
+  // k < 1 draws a small preview: spacing shrinks but lines stay visible
+  function css(el, type, k = 1) {
+    const s = el.style;
+    const LINE = 42 * k, TOP = 126 * k, MARGIN = 104 * k, CELL = 25 * k, DOT = 32 * k, PW = 1000 * k, PH = 1414 * k;
+    const lw = Math.max(1, 1.5 * k), gw = Math.max(1, 1.3 * k), dr = Math.max(1, 1.7 * k);
+    s.backgroundColor = '#fff';
+    s.backgroundImage = ''; s.backgroundSize = ''; s.backgroundPosition = ''; s.backgroundRepeat = '';
+    if (type === 'lined') {
+      s.backgroundImage = `linear-gradient(to right, transparent ${MARGIN - 1}px, ${C.margin} ${MARGIN - 1}px, ${C.margin} ${MARGIN - 1 + lw}px, transparent ${MARGIN - 1 + lw}px),` +
+        `repeating-linear-gradient(to bottom, transparent 0, transparent ${LINE - lw}px, ${C.line} ${LINE - lw}px, ${C.line} ${LINE}px)`;
+      s.backgroundSize = `100% 100%, 100% ${PH - TOP}px`;
+      s.backgroundPosition = `0 0, 0 ${TOP}px`;
+      s.backgroundRepeat = 'no-repeat';
+    } else if (type === 'grid') {
+      s.backgroundImage = `linear-gradient(to right, ${C.grid} ${gw}px, transparent ${gw}px), linear-gradient(to bottom, ${C.grid} ${gw}px, transparent ${gw}px)`;
+      s.backgroundSize = `${CELL}px ${CELL}px`;
+      s.backgroundPosition = `${(PW % CELL) / 2}px ${(PH % CELL) / 2}px`;
+    } else if (type === 'dots') {
+      s.backgroundImage = `radial-gradient(circle, ${C.dot} ${dr}px, transparent ${dr + 0.5}px)`;
+      s.backgroundSize = `${DOT}px ${DOT}px`;
+      s.backgroundPosition = `${(PW % DOT) / 2 - DOT / 2}px ${(PH % DOT) / 2 - DOT / 2}px`;
+    }
+  }
+  // The same paper drawn on a canvas (for PDF, PNG and thumbnails).
+  function draw(ctx, type) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
+    if (type === 'lined') {
+      ctx.fillStyle = C.line;
+      for (let y = TOP + LINE - 1.5; y < PH; y += LINE) ctx.fillRect(0, y, PW, 1.5);
+      ctx.fillStyle = C.margin; ctx.fillRect(MARGIN - 1, 0, 2, PH);
+    } else if (type === 'grid') {
+      ctx.fillStyle = C.grid;
+      for (let x = (PW % CELL) / 2; x < PW; x += CELL) ctx.fillRect(x, 0, 1.3, PH);
+      for (let y = (PH % CELL) / 2; y < PH; y += CELL) ctx.fillRect(0, y, PW, 1.3);
+    } else if (type === 'dots') {
+      ctx.fillStyle = C.dot;
+      for (let x = (PW % DOT) / 2; x < PW; x += DOT) for (let y = (PH % DOT) / 2; y < PH; y += DOT) { ctx.beginPath(); ctx.arc(x, y, 1.9, 0, 7); ctx.fill(); }
+    }
+  }
+  return { types, css, draw, name: (id) => (types.find((t) => t.id === id) || types[0]).name };
+})();
