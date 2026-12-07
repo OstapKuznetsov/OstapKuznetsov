@@ -1,6 +1,6 @@
 // Zeszyt — offline cache: the app opens without internet.
 // Serve from cache immediately, quietly fetch the fresh version for next time.
-const CACHE = 'zeszyt-v7';
+const CACHE = 'zeszyt-v8';
 const FILES = ['./', './index.html', './css/app.css', './manifest.webmanifest',
   './js/icons.js', './js/db.js', './js/paper.js', './js/render.js', './js/ui.js', './js/pdf.js',
   './js/sticker-art.js', './js/stickers.js', './js/widgets.js', './js/library.js', './js/editor.js', './js/main.js',

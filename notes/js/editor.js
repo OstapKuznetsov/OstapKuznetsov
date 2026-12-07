@@ -187,7 +187,7 @@ const Editor = (() => {
   // shows a stretched picture. Only heavy pages fall back to cached pictures.
   let sharpCost = 0;
   function requestInk(mode) {
-    if (mode === 'fast' && sharpCost < 6) mode = 'sharp';
+    if (mode === 'fast' && sharpCost < 10) mode = 'sharp';
     inkWant = inkWant === 'sharp' || mode === 'sharp' ? 'sharp' : 'fast';
     if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; const m = inkWant; inkWant = null; drawInk(m === 'fast'); });
   }
@@ -211,8 +211,13 @@ const Editor = (() => {
       pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z));
       pageTf(ictx, i);
       const dk = Paper.isDark(rec.page.paper);
-      if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); drawCovers(rec, dk); return; }
-      ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip();
+      if (fast) {
+        // cached picture: placed on whole device pixels, so it is not resampled (no blur)
+        const k = dpr * v.z;
+        ictx.setTransform(1, 0, 0, 1, Math.round(-v.x * k), Math.round((t - v.y) * k));
+        ictx.drawImage(pageCache(rec), 0, 0, Math.round(PW * k), Math.round(PH * k));
+        pageTf(ictx, i); drawCovers(rec, dk); return;
+      }
       const py0 = y0 - t, py1 = y1 - t;
       for (const it of rec.page.items) {
         if (it.t !== 'stroke') continue;
@@ -220,9 +225,9 @@ const Editor = (() => {
         if (b.x > x1 || b.x + b.w < x0 || b.y > py1 || b.y + b.h < py0) continue;
         R.drawStroke(ictx, it, mw, dk);
       }
-      ictx.restore();
       drawCovers(rec, dk);
     });
+    maskOutsidePages();
     if (!fast) sharpCost = sharpCost * 0.6 + (performance.now() - t0) * 0.4;
   }
   function drawCovers(rec, dk) { for (const it of rec.page.items) if (it.t === 'cover') R.drawCover(ictx, it, dk, minW()); }
@@ -231,14 +236,25 @@ const Editor = (() => {
     pe[i].cacheDirty = true;
     if (!ictx) return;
     pageTf(ictx, i);
-    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st, minW(), isDarkPage(i)); ictx.restore();
+    // drawn exactly like the live stroke (no clipping, which can make edges jagged)
+    R.drawStroke(ictx, st, minW(), isDarkPage(i));
     drawCovers(pe[i], isDarkPage(i));
+    maskOutsidePages();
+  }
+  // ink that reaches past a page edge is wiped from the gaps between pages
+  function maskOutsidePages() {
+    const k = dpr * v.z;
+    ictx.save(); ictx.setTransform(1, 0, 0, 1, 0, 0); ictx.globalCompositeOperation = 'destination-out';
+    ictx.beginPath(); ictx.rect(0, 0, ink.width, ink.height);
+    pe.forEach((rec, i) => { ictx.rect(-v.x * k, (top(i) - v.y) * k, PW * k, PH * k); });
+    ictx.fill('evenodd');
+    ictx.restore();
   }
   const isDarkPage = (i) => !!pages[i] && Paper.isDark(pages[i].paper);
   // a cached picture of the page used while moving; its resolution follows the zoom
   // (a picture much bigger than the screen would turn grainy when shrunk)
   function pageCache(rec) {
-    const want = clamp(Math.round(v.z * dpr * 2) / 2, 0.5, 2.5);
+    const want = clamp(v.z * dpr, 0.5, 2.5);
     if (rec.cache && (want / rec.cacheRes > 1.5 || rec.cacheRes / want > 1.5)) releaseCanvas(rec);
     if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cacheRes = want; rec.cache.width = PW * want; rec.cache.height = PH * want; rec.cacheDirty = true; }
     if (rec.cacheDirty) {
