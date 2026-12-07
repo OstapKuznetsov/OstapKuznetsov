@@ -22,6 +22,12 @@ const Editor = (() => {
   const saveOpts = () => localStorage.setItem('zeszyt-tools', JSON.stringify(O));
   const PEN_COLORS = ['#1c1c1e', '#2453c6', '#d2343c', '#1e8a4c', '#6b3fc4'];
   const HL_COLORS = ['#ffd43b', '#8ce99a', '#ff8fb1', '#74c0fc', '#ffa94d'];
+  // your own colours, picked from the spectrum: one list for pen/shapes/text, one for the highlighter
+  if (!Array.isArray(O.myInk)) O.myInk = [];
+  if (!Array.isArray(O.myHl)) O.myHl = [];
+  [O.pen, O.shape, O.text].forEach((o) => { if (!PEN_COLORS.includes(o.c) && !O.myInk.includes(o.c)) O.myInk.push(o.c); });
+  if (!HL_COLORS.includes(O.hl.c) && !O.myHl.includes(O.hl.c)) O.myHl.push(O.hl.c);
+  const MAX_MY = 8;
   const PEN_SIZES = [1.8, 3.2, 5.5], HL_SIZES = [14, 24, 36], ER_SIZES = [8, 14, 26], TEXT_SIZES = [22, 30, 44];
 
   const TOOLS = [
@@ -803,7 +809,7 @@ const Editor = (() => {
     m.style.left = clamp(sx - mw / 2, 8, W - mw - 8) + 'px'; m.style.top = clamp(y, 8, vp.clientHeight - mh - 8) + 'px';
   }
   function colorMenu(anchor) {
-    const cols = [...PEN_COLORS, ...HL_COLORS.slice(0, 3), '#ffffff'];
+    const cols = [...new Set([...PEN_COLORS, ...O.myInk, ...HL_COLORS.slice(0, 3), ...O.myHl, '#ffffff'])];
     UI.menu(anchor, cols.map((c) => ({ text: c === '#ffffff' ? 'biały' : ' ', icon: null, on: () => recolor(c), _c: c })), { align: 'left' });
     // replace the plain rows with colour dots
     const menu = document.querySelector('.menu');
@@ -1086,12 +1092,49 @@ const Editor = (() => {
     const box = $('toolOpts'); box.innerHTML = '';
     const sep = () => box.appendChild(UI.h('<span class="opt-sep"></span>'));
     const colors = (o, list) => {
-      list.forEach((c) => { const b = UI.h(`<button class="col ${o.c === c ? 'on' : ''}" style="--c:${c}" aria-label="Kolor"></button>`); b.onclick = () => { o.c = c; saveOpts(); setTool(tool); }; box.appendChild(b); });
-      const isCustom = !list.includes(o.c);
-      const cb = UI.h(`<label class="col custom ${isCustom ? 'on' : ''}" style="--c:${isCustom ? o.c : o.custom}" aria-label="Inny kolor"><input type="color" value="${isCustom ? o.c : o.custom}"></label>`);
-      const inp = cb.querySelector('input');
-      inp.oninput = inp.onchange = () => { o.c = inp.value; o.custom = inp.value; saveOpts(); cb.style.setProperty('--c', inp.value); cb.classList.add('on'); box.querySelectorAll('.col:not(.custom)').forEach((x) => x.classList.remove('on')); setToolMarks(); };
-      box.appendChild(cb);
+      const mine = o === O.hl ? O.myHl : O.myInk;
+      const mark = () => { box.querySelectorAll('.col').forEach((x) => x.classList.toggle('on', x.dataset.c === o.c)); setToolMarks(); };
+      const pick = (c) => { o.c = c; saveOpts(); mark(); };
+      const swatch = (c, own) => {
+        const b = UI.h(`<button class="col ${own ? 'mine' : ''}" data-c="${c}" style="--c:${c}" aria-label="Kolor"></button>`);
+        b.onclick = () => {
+          if (own && o.c === c) {   // tapping your selected colour again offers to remove it
+            UI.menu(b, [{ icon: 'trash', text: 'Usuń ten kolor', danger: true, on: () => {
+              mine.splice(mine.indexOf(c), 1);
+              if (o.c === c) o.c = list[0];
+              saveOpts(); renderOpts();
+            } }], { align: 'left' });
+            return;
+          }
+          pick(c);
+        };
+        return b;
+      };
+      list.forEach((c) => box.appendChild(swatch(c, false)));
+      mine.forEach((c) => box.appendChild(swatch(c, true)));
+      // "+" opens the colour spectrum; the colour you choose is added to the palette
+      const add = UI.h(`<label class="col custom add" aria-label="Dodaj własny kolor"><span>${ICON('plus')}</span><input type="color" value="${o.c}"></label>`);
+      const inp = add.querySelector('input');
+      let added = null;   // a colour added during this visit of the picker (changes replace it)
+      add.addEventListener('click', () => { added = null; inp.value = /^#[0-9a-f]{6}$/i.test(o.c) ? o.c : '#000000'; });
+      inp.addEventListener('input', () => { o.c = inp.value; mark(); });
+      inp.addEventListener('change', () => {
+        const c = inp.value.toLowerCase();
+        if (list.includes(c)) { pick(c); return; }
+        if (added && mine.includes(added)) {
+          const el = box.querySelector(`.col.mine[data-c="${added}"]`);
+          mine.splice(mine.indexOf(added), 1, c);
+          if (el) el.replaceWith(swatch(c, true));
+        } else if (!mine.includes(c)) {
+          mine.push(c);
+          if (mine.length > MAX_MY) { const old = mine.shift(); const el = box.querySelector(`.col.mine[data-c="${old}"]`); if (el) el.remove(); }
+          add.before(swatch(c, true));
+        }
+        added = c;
+        pick(c);
+      });
+      box.appendChild(add);
+      mark();
     };
     const sizes = (o, key, list, scale) => {
       list.forEach((s, i) => { const b = UI.h(`<button class="sz ${o[key] === s ? 'on' : ''}" style="--d:${[5, 9, 14][i]}px" aria-label="Rozmiar"></button>`); b.onclick = () => { o[key] = s; saveOpts(); renderOpts(); }; box.appendChild(b); });
