@@ -1,9 +1,9 @@
 // Zeszyt — offline cache: the app opens without internet.
 // Serve from cache immediately, quietly fetch the fresh version for next time.
-const CACHE = 'zeszyt-v6';
+const CACHE = 'zeszyt-v7';
 const FILES = ['./', './index.html', './css/app.css', './manifest.webmanifest',
   './js/icons.js', './js/db.js', './js/paper.js', './js/render.js', './js/ui.js', './js/pdf.js',
-  './js/sticker-art.js', './js/stickers.js', './js/library.js', './js/editor.js', './js/main.js',
+  './js/sticker-art.js', './js/stickers.js', './js/widgets.js', './js/library.js', './js/editor.js', './js/main.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 // cache: 'reload' skips the browser's HTTP cache so an update really downloads the new files
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });

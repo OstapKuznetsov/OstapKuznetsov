@@ -13,6 +13,7 @@ const Editor = (() => {
   // ---------- tool settings (remembered between sessions) ----------
   const DEF = {
     pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b' },
+    cover: { c: '#4263eb' },
     smooth: 2,   // hand-writing smoothing: 0 off, 1 medium, 2 strong
     hl: { c: '#ffd43b', w: 24, custom: '#ff8fb1' },
     eraser: { mode: 'part', size: 14 },
@@ -39,6 +40,7 @@ const Editor = (() => {
   const TOOLS = [
     ['pen', 'pen', 'Pióro (P)'], ['hl', 'highlighter', 'Zakreślacz (H)'], ['eraser', 'eraser', 'Gumka (E)'], ['lasso', 'lasso', 'Lasso (L)'],
     ['shape', 'shapes', 'Kształty (S)'], ['text', 'text', 'Tekst (T)'], '-', ['image', 'image', 'Wstaw obraz'], ['sticker', 'sticker', 'Naklejki'], ['laser', 'laser', 'Wskaźnik laserowy (K)'],
+    '-', ['ruler', 'ruler', 'Linijka'], ['cover', 'cover', 'Zasłona: zakryj i ucz się'], ['calc', 'calc', 'Kalkulator'], ['timer', 'timer', 'Zegar i minutnik'],
   ];
 
   const top = (i) => i * (PH + GAP);
@@ -77,6 +79,7 @@ const Editor = (() => {
     if (!pages.length) { const p = { id: uid(), nb: nb.id, paper: nb.paper || 'lined', items: [] }; pages.push(p); nb.pages = [p.id]; dirty.add(p); }
     undoStack = []; redoStack = []; sel = null; editing = null;
     nb.opened = Date.now(); saveNb(nb);
+    Widgets.clock.attach();
     $('library').hidden = true; $('editor').hidden = false;
     $('edTitle').textContent = nb.title;
     setTool(tool === 'image' ? 'pen' : tool);
@@ -88,6 +91,7 @@ const Editor = (() => {
   }
   function close() {
     commitText(); clearSel(); flush();
+    Widgets.closeAll(); document.querySelectorAll('.tool.live').forEach((b) => b.classList.remove('live'));
     pe.forEach(releaseCanvas);
     world.innerHTML = ''; pe = []; pages = []; nb = null;
     drawInk(false);
@@ -154,6 +158,7 @@ const Editor = (() => {
     const cur = currentPage();
     $('pageInd').textContent = `${cur + 1} / ${pages.length}`;
     drawOverlay();
+    Widgets.ruler.setZoom(v.z);
     requestInk('fast');
     clearTimeout(sharpT);
     sharpT = setTimeout(() => requestInk('sharp'), gesture ? 160 : 70);
@@ -206,7 +211,7 @@ const Editor = (() => {
       pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z));
       pageTf(ictx, i);
       const dk = Paper.isDark(rec.page.paper);
-      if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); return; }
+      if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); drawCovers(rec, dk); return; }
       ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip();
       const py0 = y0 - t, py1 = y1 - t;
       for (const it of rec.page.items) {
@@ -216,15 +221,18 @@ const Editor = (() => {
         R.drawStroke(ictx, it, mw, dk);
       }
       ictx.restore();
+      drawCovers(rec, dk);
     });
     if (!fast) sharpCost = sharpCost * 0.6 + (performance.now() - t0) * 0.4;
   }
+  function drawCovers(rec, dk) { for (const it of rec.page.items) if (it.t === 'cover') R.drawCover(ictx, it, dk, minW()); }
   // add one stroke to the screen without redrawing everything
   function inkStroke(i, st) {
     pe[i].cacheDirty = true;
     if (!ictx) return;
     pageTf(ictx, i);
     ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st, minW(), isDarkPage(i)); ictx.restore();
+    drawCovers(pe[i], isDarkPage(i));
   }
   const isDarkPage = (i) => !!pages[i] && Paper.isDark(pages[i].paper);
   // a cached picture of the page used while moving; its resolution follows the zoom
@@ -346,7 +354,8 @@ const Editor = (() => {
     }
     if (action) { touches.delete(e.pointerId); return; } // pencil is writing: ignore the palm
     const w = toW(s);
-    if (!penOnly || (sel && hitSel(w, s))) { startAction(e, s, true); return; }
+    const rh = Widgets.ruler.hit(s);
+    if (!penOnly || (sel && hitSel(w, s)) || (rh && rh.k !== 'edge')) { startAction(e, s, true); return; }
     gesture = newGesture([[e.pointerId, s]]);
     gesture.tapTool = tool === 'text' || tool === 'lasso';
   }
@@ -416,6 +425,10 @@ const Editor = (() => {
     if (g.moved < 14 && dt < 380 && !g.mouse) {
       if (g.max === 2) { undo(); UI.toast('Cofnięto', 900); return; }
       if (g.max >= 3) { redo(); UI.toast('Ponowiono', 900); return; }
+      if (g.max === 1 && g.base) {
+        const w = toW(g.lastC), pi = pageAtW(w.y), cv = tool !== 'lasso' && pi >= 0 && coverAt(pi, w.x, w.y - top(pi));
+        if (cv) { toggleCover(pi, cv.id); return; }
+      }
       if (g.max === 1 && g.tapTool && g.base) {   // tap with a finger while "pencil only" mode is on
         const w = toW(g.lastC);
         if (tool === 'text') textTap(w);
@@ -461,7 +474,11 @@ const Editor = (() => {
       clearSel();
     }
     let a;
-    if (tool === 'pen' || tool === 'hl') a = strokeAction(w, e);
+    const rh = Widgets.ruler.hit(s);
+    if (rh && rh.k !== 'edge') { action = Object.assign(base, Widgets.ruler.drag(rh.k, s)); return; }
+    if (rh && (tool === 'pen' || tool === 'hl')) a = ruledAction(s, rh.side);
+    else if (tool === 'cover') a = coverAction(w, s);
+    else if (tool === 'pen' || tool === 'hl') a = strokeAction(w, e);
     else if (tool === 'eraser') a = eraserAction(w, s);
     else if (tool === 'lasso') a = lassoAction(w);
     else if (tool === 'shape') a = shapeAction(w);
@@ -543,6 +560,65 @@ const Editor = (() => {
         markDirty(page); drawOverlay();
       },
       cancel() { clearTimeout(holdT); live = null; drawOverlay(); },
+    };
+  }
+
+  // ---------- ruler: a straight line along the ruler's edge ----------
+  function ruledAction(s0, side) {
+    const R_ = Widgets.ruler, w0 = toW(s0);
+    let pi = pageAtW(w0.y); if (pi < 0) pi = nearestPage(w0.y);
+    const ty = top(pi), o = tool === 'hl' ? O.hl : O.pen;
+    const toP = (s) => { const q = toW(R_.edge(s, side)); return [r1(q.x), r1(q.y - ty)]; };
+    const p0 = toP(s0);
+    const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: 'ball', c: o.c, w: o.w, sharp: true, pts: [p0[0], p0[1], 0.5, p0[0], p0[1], 0.5] };
+    live = { pi, s: st };
+    reqOverlay();
+    return {
+      move(s) { const p = toP(s); st.pts = [p0[0], p0[1], 0.5, p[0], p[1], 0.5]; reqOverlay(); },
+      up() {
+        live = null;
+        if (Math.hypot(st.pts[3] - st.pts[0], st.pts[4] - st.pts[1]) < 1) { drawOverlay(); return; }
+        const page = pages[pi]; pushUndo(pi); page.items = [...page.items, st];
+        inkStroke(pi, st); markDirty(page); drawOverlay();
+      },
+      cancel() { live = null; drawOverlay(); },
+    };
+  }
+
+  // ---------- "zasłona": rectangles that hide words so you can test yourself ----------
+  let coverLive = null;
+  function coverAt(pi, x, y) {
+    const l = pages[pi].items;
+    for (let i = l.length - 1; i >= 0; i--) { const it = l[i]; if (it.t === 'cover' && x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) return it; }
+    return null;
+  }
+  function toggleCover(pi, id, to) {
+    const page = pages[pi];
+    page.items = page.items.map((it) => (it.id === id ? { ...it, open: to == null ? !it.open : to } : it));
+    markDirty(page); requestInk('sharp');
+    if (sel && sel.pi === pi) { sel.bb = selBBox(); }
+  }
+  function coverAll(open) {
+    const pi = currentPage(), page = pages[pi];
+    if (!page.items.some((it) => it.t === 'cover')) { UI.toast('Brak zasłon na tej stronie', 1200); return; }
+    page.items = page.items.map((it) => (it.t === 'cover' ? { ...it, open } : it));
+    markDirty(page); requestInk('sharp');
+  }
+  function coverAction(w0, s0) {
+    let pi = pageAtW(w0.y); if (pi < 0) pi = nearestPage(w0.y);
+    const ty = top(pi), x0 = w0.x, y0 = w0.y - ty;
+    const rect = (w) => { const x1 = w.x, y1 = w.y - ty; return { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) }; };
+    return {
+      move(s) { if (Math.hypot(s.x - s0.x, s.y - s0.y) < 8 && !coverLive) return; coverLive = { pi, ...rect(toW(s)) }; reqOverlay(); },
+      up(s) {
+        const moved = coverLive; coverLive = null; drawOverlay();
+        if (!moved || moved.w * v.z < 14 || moved.h * v.z < 10) {   // a tap: open / close the rectangle under it
+          const hit = coverAt(pi, x0, y0); if (hit) toggleCover(pi, hit.id); return;
+        }
+        const page = pages[pi], it = { t: 'cover', id: uid(), x: r1(Math.max(0, moved.x)), y: r1(Math.max(0, moved.y)), w: r1(Math.min(moved.w, PW - moved.x)), h: r1(moved.h), c: O.cover.c, open: false };
+        pushUndo(pi); page.items = [...page.items, it]; markDirty(page); requestInk('sharp');
+      },
+      cancel() { coverLive = null; drawOverlay(); },
     };
   }
 
@@ -775,7 +851,7 @@ const Editor = (() => {
   }
   function itemBBox(it, pi) {
     if (it.t === 'stroke') return R.strokeBBox(it);
-    if (it.t === 'img') return { x: it.x, y: it.y, w: it.w, h: it.h };
+    if (it.t === 'img' || it.t === 'cover') return { x: it.x, y: it.y, w: it.w, h: it.h };
     const node = pe[pi] && pe[pi].nodes.get(it.id);
     const h = node && node.offsetHeight ? node.offsetHeight : R.textHeight(it);
     return { x: it.x, y: it.y, w: it.w, h };
@@ -810,7 +886,7 @@ const Editor = (() => {
       for (let i = 0; i < p.length; i += 3) { p[i] = r1(X(p[i])); p[i + 1] = r1(Y(p[i + 1])); }
       return { ...it, pts: p, w: r1(it.w * f.s) || it.w };
     }
-    if (it.t === 'img') return { ...it, x: X(it.x), y: Y(it.y), w: it.w * f.s, h: it.h * f.s };
+    if (it.t === 'img' || it.t === 'cover') return { ...it, x: X(it.x), y: Y(it.y), w: it.w * f.s, h: it.h * f.s };
     return { ...it, x: X(it.x), y: Y(it.y), w: it.w * f.s, size: Math.max(6, it.size * f.s) };
   }
   function selDrag(kind, w0) {
@@ -1072,7 +1148,7 @@ const Editor = (() => {
     const im = await R.loadImg(src);
     const ratio = im ? im.naturalHeight / im.naturalWidth : 1;
     const pi = currentPage(), ty = top(pi);
-    const w = ratio > 1 ? 200 / ratio : 200, h = w * ratio;
+    const w = ratio > 1 ? 200 / ratio : ratio < 0.5 ? 340 : 200, h = w * ratio;
     const cx = clamp(v.x + vp.clientWidth / v.z / 2, w / 2 + 10, PW - w / 2 - 10);
     const cy = clamp(v.y + vp.clientHeight / v.z / 2 - ty, h / 2 + 10, PH - h / 2 - 10);
     let x = cx - w / 2, y = cy - h / 2;
@@ -1112,6 +1188,11 @@ const Editor = (() => {
     octx.clearRect(0, 0, ov.width, ov.height);
     if (!nb) return;
     if (live) { worldTf(live.pi); R.drawStroke(octx, live.s.sharp ? live.s : { ...live.s, pts: smoothPts(live.s.pts) }, minW(), isDarkPage(live.pi)); }
+    if (coverLive) {
+      worldTf(coverLive.pi); octx.save();
+      octx.fillStyle = O.cover.c; octx.globalAlpha = 0.35; octx.fillRect(coverLive.x, coverLive.y, coverLive.w, coverLive.h);
+      octx.globalAlpha = 1; octx.strokeStyle = O.cover.c; octx.lineWidth = 2 / v.z; octx.setLineDash([8 / v.z, 6 / v.z]); octx.strokeRect(coverLive.x, coverLive.y, coverLive.w, coverLive.h); octx.restore();
+    }
     if (shapeLive && shapeLive.s.pts.length) { worldTf(shapeLive.pi); R.drawStroke(octx, shapeLive.s, minW(), isDarkPage(shapeLive.pi)); }
     if (lassoPts) {
       worldTf(lassoPts.pi);
@@ -1152,7 +1233,11 @@ const Editor = (() => {
       if (t === '-') { box.appendChild(UI.h('<span class="sep"></span>')); return; }
       const [id, icon, title] = t;
       const b = UI.h(`<button class="tool" data-tool="${id}" title="${title}" aria-label="${title}">${ICON(icon)}<span class="tc"></span></button>`);
-      b.onclick = () => (id === 'image' ? $('fileImage').click() : id === 'sticker' ? Stickers.open(insertSticker) : setTool(id, true));
+      const widget = { ruler: Widgets.ruler, calc: Widgets.calc, timer: Widgets.clock }[id];
+      b.onclick = () => {
+        if (widget) { const on = id === 'ruler' ? widget.toggle(vp) : widget.toggle(); b.classList.toggle('live', !!on); return; }
+        if (id === 'image') $('fileImage').click(); else if (id === 'sticker') Stickers.open(insertSticker); else setTool(id, true);
+      };
       box.appendChild(b);
     });
   }
@@ -1251,6 +1336,15 @@ const Editor = (() => {
       seg([[22, 'Mały'], [30, 'Średni'], [44, 'Duży']], O.text.size, (s) => { O.text.size = s; saveOpts(); renderOpts(); });
       sep(); colors(O.text);
       box.appendChild(UI.h('<span class="opt-hint">Stuknij stronę, aby pisać</span>'));
+    } else if (tool === 'cover') {
+      ['#4263eb', '#e8590c', '#2b8a3e', '#c2255c', '#495057'].forEach((c) => {
+        const b = UI.h(`<button class="col ${O.cover.c === c ? 'on' : ''}" data-c="${c}" style="--c:${c}" aria-label="Kolor"></button>`);
+        b.onclick = () => { O.cover.c = c; saveOpts(); renderOpts(); }; box.appendChild(b);
+      });
+      sep();
+      const a = UI.h('<button class="opt-btn plain">Odkryj wszystkie</button>'); a.onclick = () => coverAll(true); box.appendChild(a);
+      const z = UI.h('<button class="opt-btn plain">Zakryj wszystkie</button>'); z.onclick = () => coverAll(false); box.appendChild(z);
+      box.appendChild(UI.h('<span class="opt-hint">Przeciągnij prostokąt na słowa. Stuknij go, aby odkryć i zakryć.</span>'));
     } else if (tool === 'lasso') {
       box.appendChild(UI.h('<span class="opt-hint">Obrysuj pismo albo stuknij zdjęcie lub tekst, aby je zaznaczyć</span>'));
     } else if (tool === 'laser') {
