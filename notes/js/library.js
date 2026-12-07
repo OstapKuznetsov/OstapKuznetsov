@@ -29,7 +29,7 @@ const safeName = (s) => (s || 'zeszyt').replace(/[\\/:*?"<>|]+/g, ' ').trim().sl
 
 function paperPicker(selected, onPick) {
   const wrap = UI.h('<div class="papers"></div>');
-  Paper.types.forEach((t) => {
+  Paper.all.forEach((t) => {
     const o = UI.h(`<button class="paper-opt ${t.id === selected ? 'on' : ''}"><div class="pv"><div></div></div><span>${t.name}</span></button>`);
     const inner = o.querySelector('.pv > div');
     o.onclick = () => { wrap.querySelectorAll('.paper-opt').forEach((x) => x.classList.remove('on')); o.classList.add('on'); onPick(t.id); };

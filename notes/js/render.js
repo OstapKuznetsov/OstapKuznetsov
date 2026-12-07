@@ -4,14 +4,23 @@ const R = (() => {
   const LH = 1.3;
   const bbCache = new WeakMap();
 
+  // On a black page very dark ink (black, dark grey) is shown white, so the
+  // same notes stay readable; all other colours are kept.
+  function inkColor(c, dark) {
+    if (!dark || typeof c !== 'string' || c[0] !== '#' || c.length !== 7) return c;
+    const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 70 ? '#f3f3f1' : c;
+  }
   // minW: thinnest allowed line (in page units) so lines never vanish when zoomed out
-  function drawStroke(ctx, s, minW = 0) {
+  // dark: the stroke is drawn on a black page
+  function drawStroke(ctx, s, minW = 0, dark = false) {
     const p = s.pts, n = p.length / 3;
     if (!n) return;
     ctx.save();
-    ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
+    const col = inkColor(s.c, dark);
+    ctx.strokeStyle = col; ctx.fillStyle = col;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    if (s.tool === 'hl') { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply'; }
+    if (s.tool === 'hl') { ctx.globalAlpha = dark ? 0.55 : 0.38; if (!dark) ctx.globalCompositeOperation = 'multiply'; }
     const fountain = s.kind === 'fountain' && s.tool !== 'hl' && !s.sharp;
     if (n === 1) {
       const r = Math.max(fountain ? s.w * (0.5 + 1.0 * p[2]) : s.w, minW) / 2;
@@ -106,9 +115,9 @@ const R = (() => {
     return out;
   }
   function textHeight(it) { return Math.max(1, wrap(it).length) * it.size * LH; }
-  function drawText(ctx, it) {
+  function drawText(ctx, it, dark = false) {
     ctx.save();
-    ctx.font = `${it.size}px ${TEXT_FONT}`; ctx.fillStyle = it.c; ctx.textBaseline = 'middle';
+    ctx.font = `${it.size}px ${TEXT_FONT}`; ctx.fillStyle = inkColor(it.c, dark); ctx.textBaseline = 'middle';
     wrap(it).forEach((ln, i) => ctx.fillText(ln, it.x, it.y + it.size * LH * (i + 0.5)));
     ctx.restore();
   }
@@ -129,12 +138,13 @@ const R = (() => {
     cv.width = Math.round(PW * scale); cv.height = Math.round(PH * scale);
     const ctx = cv.getContext('2d');
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const dark = Paper.isDark(page.paper);
     Paper.draw(ctx, page.paper);
     for (const it of page.items) if (it.t === 'img') { const im = await loadImg(it.src); if (im) ctx.drawImage(im, it.x, it.y, it.w, it.h); }
-    for (const it of page.items) if (it.t === 'text') drawText(ctx, it);
-    for (const it of page.items) if (it.t === 'stroke') drawStroke(ctx, it);
+    for (const it of page.items) if (it.t === 'text') drawText(ctx, it, dark);
+    for (const it of page.items) if (it.t === 'stroke') drawStroke(ctx, it, 0, dark);
     return cv;
   }
 
-  return { drawStroke, strokeBBox, drawText, textHeight, renderPage, loadImg, TEXT_FONT, LH };
+  return { drawStroke, inkColor, strokeBBox, drawText, textHeight, renderPage, loadImg, TEXT_FONT, LH };
 })();
