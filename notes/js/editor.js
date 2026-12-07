@@ -12,7 +12,7 @@ const Editor = (() => {
 
   // ---------- tool settings (remembered between sessions) ----------
   const DEF = {
-    pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b' },
+    pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b', brush: 'stars', bw: 26 },
     cover: { c: '#4263eb' },
     smooth: 2,   // hand-writing smoothing: 0 off, 1 medium, 2 strong
     hl: { c: '#ffd43b', w: 24, custom: '#ff8fb1' },
@@ -329,6 +329,7 @@ const Editor = (() => {
   let inertia = 0;
   let pendingFocus = null;
 
+  R.onStampLoad = () => { pe.forEach((r) => { r.cacheDirty = true; }); requestInk('sharp'); reqOverlay(); };
   function bindInput() {
     vp.addEventListener('pointerdown', onDown);
     vp.addEventListener('pointermove', onMove);
@@ -390,6 +391,7 @@ const Editor = (() => {
     const list = evs && evs.length ? evs : [e];
     for (const ev of list) action.move(scr(ev), ev);
     action.last = scr(e);
+    if (action.predict) action.predict(e.getPredictedEvents ? e.getPredictedEvents().map(scr) : []);
   }
   function onUp(e) {
     if (gesture && gesture.ids.has(e.pointerId)) {
@@ -511,7 +513,7 @@ const Editor = (() => {
     const o = tool === 'hl' ? O.hl : O.pen;
     const ty = top(pi);
     let p = pressure(e);
-    const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: tool === 'hl' ? 'ball' : o.kind, c: o.c, w: o.w, pts: [r1(w.x), r1(w.y - ty), Math.round(p * 100) / 100] };
+    const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: tool === 'hl' ? 'ball' : o.kind, c: o.c, w: o.kind === 'stamp' && tool !== 'hl' ? (o.bw || 26) : o.w, ...(o.kind === 'stamp' && tool !== 'hl' ? { brush: o.brush || 'stars' } : {}), pts: [r1(w.x), r1(w.y - ty), Math.round(p * 100) / 100] };
     live = { pi, s: st };
     // Holding the pencil still turns the stroke into a clean shape:
     //  - highlighter: always a straight line (level if it is almost horizontal)
@@ -565,6 +567,12 @@ const Editor = (() => {
         if (!still || Math.hypot(s.x - still.x, s.y - still.y) > 2.5) arm(s);
         reqOverlay();
       },
+      predict(list) {   // where the pencil is about to be: shown only, never saved
+        if (!live || snapped) return;
+        const last = st.pts.length - 3;
+        live.pred = list.slice(0, 4).flatMap((s2) => { const wp = toW(s2); return [r1(wp.x), r1(wp.y - ty), st.pts[last + 2]]; });
+        reqOverlay();
+      },
       up() {
         clearTimeout(holdT);
         live = null;
@@ -586,7 +594,7 @@ const Editor = (() => {
     const ty = top(pi), o = tool === 'hl' ? O.hl : O.pen;
     const toP = (s) => { const q = toW(R_.edge(s, side)); return [r1(q.x), r1(q.y - ty)]; };
     const p0 = toP(s0);
-    const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: 'ball', c: o.c, w: o.w, sharp: true, pts: [p0[0], p0[1], 0.5, p0[0], p0[1], 0.5] };
+    const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: o.kind === 'stamp' && tool !== 'hl' ? 'stamp' : 'ball', c: o.c, w: o.kind === 'stamp' && tool !== 'hl' ? (o.bw || 26) : o.w, ...(o.kind === 'stamp' && tool !== 'hl' ? { brush: o.brush || 'stars' } : {}), sharp: true, pts: [p0[0], p0[1], 0.5, p0[0], p0[1], 0.5] };
     live = { pi, s: st };
     reqOverlay();
     return {
@@ -642,7 +650,7 @@ const Editor = (() => {
   // with its neighbours, which irons out the small shakes of the hand and of
   // the pencil sensor while keeping the shape of the letters. Pressure is
   // averaged too, so the fountain pen's width changes softly.
-  const SMOOTH_PASSES = [0, 6, 14];
+  const SMOOTH_PASSES = [0, 4, 9];
   function smoothPts(f, level = O.smooth) {
     const passes = SMOOTH_PASSES[level] || 0, n = f.length / 3;
     if (!passes || n < 4) return f;
@@ -1203,7 +1211,12 @@ const Editor = (() => {
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, ov.width, ov.height);
     if (!nb) return;
-    if (live) { worldTf(live.pi); R.drawStroke(octx, live.s.sharp ? live.s : { ...live.s, pts: smoothPts(live.s.pts) }, minW(), isDarkPage(live.pi)); }
+    if (live) {
+      worldTf(live.pi);
+      let ls = live.s;
+      if (!ls.sharp) { let pts = smoothPts(ls.pts); if (live.pred && live.pred.length) pts = pts.concat(live.pred); ls = { ...ls, pts }; }
+      R.drawStroke(octx, ls, minW(), isDarkPage(live.pi));
+    }
     if (coverLive) {
       worldTf(coverLive.pi); octx.save();
       octx.fillStyle = O.cover.c; octx.globalAlpha = 0.35; octx.fillRect(coverLive.x, coverLive.y, coverLive.w, coverLive.h);
@@ -1336,8 +1349,18 @@ const Editor = (() => {
       box.appendChild(b);
     };
     if (tool === 'pen') {
-      seg([['fountain', 'Pióro'], ['ball', 'Długopis']], O.pen.kind, (k) => { O.pen.kind = k; saveOpts(); renderOpts(); });
-      sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn();
+      seg([['fountain', 'Pióro'], ['ball', 'Długopis'], ['stamp', 'Naklejki']], O.pen.kind, (k) => { O.pen.kind = k; saveOpts(); renderOpts(); });
+      if (O.pen.kind === 'stamp') {
+        // paint with stickers: choose the sticker set and the size
+        sep();
+        StickerArt.brushes().forEach((b) => {
+          const el = UI.h(`<button class="brush ${O.pen.brush === b.id ? 'on' : ''}" title="${b.name}" aria-label="${b.name}"><img alt="" src="${b.urls[0]}"></button>`);
+          el.onclick = () => { O.pen.brush = b.id; saveOpts(); R.preloadStamps(b.id); renderOpts(); };
+          box.appendChild(el);
+        });
+        R.preloadStamps(O.pen.brush || 'stars');
+        sep(); sizes(O.pen, 'bw', [16, 26, 40]); sep(); smoothBtn();
+      } else { sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn(); }
     } else if (tool === 'hl') {
       colors(O.hl); sep(); sizes(O.hl, 'w', HL_SIZES);
     } else if (tool === 'eraser') {
