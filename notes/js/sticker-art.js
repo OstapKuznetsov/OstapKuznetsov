@@ -396,6 +396,22 @@ const StickerArt = (() => {
   ];
   const DECOR_RUBRICS = [['gwiazdki', 'Gwiazdki i iskry'], ['serca', 'Serca'], ['kwiaty', 'Kwiaty i rośliny'], ['podkreslenia', 'Podkreślenia, zakreślacze i strzałki'], ['tasmy', 'Taśmy washi'], ['znaczki', 'Znaczki i oznaczenia'], ['natura', 'Natura i pogoda']];
 
+  // ---------------- brushes: a pen that paints with small stickers ----------------
+  const daisy = petals(100, 100, 12, 11, 33, 46, '#fff') + `<circle cx="100" cy="100" r="22" fill="#ffd43b" stroke="${INK}" stroke-width="3"/>`;
+  const BRUSHES = [
+    ['stars', 'Gwiazdki', 0.85, ['#ffc531', '#ff8fb1', '#74c0fc'].map((c) => star(100, 104, 82, c))],
+    ['hearts', 'Serduszka', 0.85, ['#ff4d6d', '#ff8fb1', '#b197fc'].map((c) => heart(100, 96, 72, c, 4))],
+    ['sparkles', 'Iskierki', 0.8, ['#ffd43b', '#b197fc', '#74c0fc'].map((c) => sparkle(c))],
+    ['flowers', 'Kwiatki', 0.95, [daisy, petals(100, 100, 5, 28, 34, 40, '#ff9ec4') + `<circle cx="100" cy="100" r="17" fill="#ffd43b" stroke="${INK}" stroke-width="3"/>`, petals(100, 100, 6, 22, 33, 42, '#8fb8ff') + `<circle cx="100" cy="100" r="16" fill="#fff3bf" stroke="${INK}" stroke-width="3"/>`]],
+    ['clover', 'Koniczynki', 0.95, [[0, 90, 180, 270].map((a) => `<g transform="rotate(${a} 100 100)">${heart(100, 62, 28, '#6cc04a', 3)}</g>`).join('') + `<path d="M100 100 Q112 150 132 176" fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round"/><path d="M100 100 Q112 150 132 176" fill="none" stroke="#4c9a2a" stroke-width="3.5" stroke-linecap="round"/>`]],
+    ['leaves', 'Listki', 0.9, ['#6cc04a', '#8bd36a'].map((c) => `<path d="M40 160 Q30 50 150 36 Q166 150 60 164 Z" fill="${c}" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/><path d="M42 160 Q90 100 146 42" fill="none" stroke="#2f7d1c" stroke-width="3.5" stroke-linecap="round"/>`)],
+    ['dots', 'Kropki', 0.75, ['#ef4444', '#f59f00', '#22a559', '#3b82f6', '#8b5cf6'].map((c) => `<circle cx="100" cy="100" r="74" fill="${c}" stroke="${INK}" stroke-width="4"/><ellipse cx="76" cy="74" rx="14" ry="9" transform="rotate(-35 76 74)" fill="#fff" opacity=".55"/>`)],
+    ['drops', 'Kropelki', 0.85, ['#74c0fc', '#4dabf7'].map((c) => `<path d="M100 18 C130 64 154 92 154 124 C154 154 130 176 100 176 C70 176 46 154 46 124 C46 92 70 64 100 18 Z" fill="${c}" stroke="${INK}" stroke-width="4.5" stroke-linejoin="round"/><path d="M72 128 Q72 152 94 158" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".8"/>`)],
+  ].map(([id, name, gap, inners]) => ({ id, name, gap, svgs: inners.map((i) => wrap(i)) }));
+  function brushes() { return BRUSHES.map((b) => ({ id: b.id, name: b.name, gap: b.gap, urls: b.svgs.map(url) })); }
+  const brushCache = {};
+  function brush(id) { return brushCache[id] || (brushCache[id] = brushes().find((b) => b.id === id) || brushes()[0]); }
+
   const cache = {};
   // one animal pack, with captions or without
   function pack(kind, caps = true) {
@@ -408,5 +424,5 @@ const StickerArt = (() => {
     return (cache.decor = DECOR.map(([rubric, name, w, h, inner]) => ({ rubric, name, id: `deco-${rubric}-${name}`, svg: wrap(inner, w, h), w, h })));
   }
   const url = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  return { pack, decor, url, ANIMALS, RUBRICS, DECOR_RUBRICS };
+  return { pack, decor, url, brush, brushes, ANIMALS, RUBRICS, DECOR_RUBRICS };
 })();
