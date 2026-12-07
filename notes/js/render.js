@@ -76,6 +76,26 @@ const R = (() => {
     ctx.closePath();
   }
 
+  // "Zasłona": a rectangle that hides what is under it (to learn words); when
+  // opened only a thin dashed outline stays. Always drawn above the ink.
+  function drawCover(ctx, it, dark = false, minW = 0) {
+    const { x, y, w, h } = it, r = Math.min(14, w / 4, h / 4);
+    ctx.save();
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+    if (!it.open) {
+      ctx.fillStyle = it.c || '#4263eb'; ctx.fill();
+      ctx.lineWidth = Math.max(2, minW); ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.stroke();
+      // a small "?" so you can tell there is something hidden
+      const fs = Math.min(h * 0.6, w * 0.6, 56);
+      if (fs >= 14) { ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `800 ${fs}px ${TEXT_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', x + w / 2, y + h / 2 + fs * 0.04); }
+    } else {
+      ctx.lineWidth = Math.max(2, minW * 1.2); ctx.strokeStyle = it.c || '#4263eb'; ctx.globalAlpha = dark ? 0.8 : 0.55;
+      ctx.setLineDash([10, 8]); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function strokeBBox(s) {
     let b = bbCache.get(s);
     if (b) return b;
@@ -143,8 +163,9 @@ const R = (() => {
     for (const it of page.items) if (it.t === 'img') { const im = await loadImg(it.src); if (im) ctx.drawImage(im, it.x, it.y, it.w, it.h); }
     for (const it of page.items) if (it.t === 'text') drawText(ctx, it, dark);
     for (const it of page.items) if (it.t === 'stroke') drawStroke(ctx, it, 0, dark);
+    for (const it of page.items) if (it.t === 'cover') drawCover(ctx, it, dark);
     return cv;
   }
 
-  return { drawStroke, inkColor, strokeBBox, drawText, textHeight, renderPage, loadImg, TEXT_FONT, LH };
+  return { drawStroke, drawCover, inkColor, strokeBBox, drawText, textHeight, renderPage, loadImg, TEXT_FONT, LH };
 })();
