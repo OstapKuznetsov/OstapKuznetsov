@@ -47,32 +47,42 @@ const R = (() => {
   }
 
   // "Naklejki" pen: the line is painted with small stickers placed along the path.
-  // Each sticker is rasterized once into a small canvas, so drawing stays fast.
+  // Every sticker stays a vector (SVG) and is rasterized at the size it is shown
+  // at (cached per size), so it is as sharp as the pen at every zoom level.
   const stampCache = new Map();
-  function stampImg(url) {
+  const STEPS = [48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
+  function stampEntry(url) {
     let e = stampCache.get(url);
     if (!e) {
-      e = { cv: null };
+      e = { img: null, bySize: new Map() };
       stampCache.set(url, e);
       const im = new Image();
-      im.onload = () => {
-        const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-        cv.getContext('2d').drawImage(im, 0, 0, 256, 256);
-        e.cv = cv;
-        if (R.onStampLoad) R.onStampLoad();
-      };
+      im.onload = () => { e.img = im; if (R.onStampLoad) R.onStampLoad(); };
       im.src = url;
     }
-    return e.cv;
+    return e;
   }
-  const preloadStamps = (id) => StickerArt.brush(id).urls.forEach(stampImg);
+  function stampAt(e, px) {
+    if (!e.img) return null;
+    const res = STEPS.find((v) => v >= px) || STEPS[STEPS.length - 1];
+    let c = e.bySize.get(res);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = c.height = res;
+      const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      x.drawImage(e.img, 0, 0, res, res);
+      e.bySize.set(res, c);
+      if (e.bySize.size > 5) { const old = e.bySize.keys().next().value; const oc = e.bySize.get(old); oc.width = oc.height = 0; e.bySize.delete(old); }
+    }
+    return c;
+  }
+  const preloadStamps = (id) => StickerArt.brush(id).urls.forEach(stampEntry);
   function drawStamps(ctx, s) {
-    const B = StickerArt.brush(s.brush), imgs = B.urls.map(stampImg), size = s.w, gap = Math.max(2, size * B.gap), p = s.pts, n = p.length / 3;
+    const B = StickerArt.brush(s.brush), ents = B.urls.map(stampEntry), size = s.w, tf = ctx.getTransform(), px = size * Math.hypot(tf.a, tf.b) * 1.05, gap = Math.max(2, size * B.gap), p = s.pts, n = p.length / 3;
     let k = 0;
     const put = (x, y) => {
-      const im = imgs[k % imgs.length]; const tilt = (k % 2 ? 7 : -7) * Math.PI / 180; k++;
+      const im = stampAt(ents[k % ents.length], px); const tilt = (k % 2 ? 7 : -7) * Math.PI / 180; k++;
       if (!im) return;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.drawImage(im, -size / 2, -size / 2, size, size); ctx.restore();
+      ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, -size / 2, -size / 2, size, size); ctx.restore();
     };
     put(p[0], p[1]);
     let carry = 0;

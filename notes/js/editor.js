@@ -650,7 +650,7 @@ const Editor = (() => {
   // with its neighbours, which irons out the small shakes of the hand and of
   // the pencil sensor while keeping the shape of the letters. Pressure is
   // averaged too, so the fountain pen's width changes softly.
-  const SMOOTH_PASSES = [0, 4, 9];
+  const SMOOTH_PASSES = [0, 5, 12];
   function smoothPts(f, level = O.smooth) {
     const passes = SMOOTH_PASSES[level] || 0, n = f.length / 3;
     if (!passes || n < 4) return f;
