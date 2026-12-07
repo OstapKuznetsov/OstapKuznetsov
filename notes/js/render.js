@@ -12,7 +12,7 @@ const R = (() => {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     if (s.tool === 'hl') { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply'; }
     if (n === 1) {
-      const r = (s.kind === 'fountain' ? s.w * (0.35 + 1.3 * p[2]) : s.w) / 2;
+      const r = (s.kind === 'fountain' ? s.w * (0.5 + 1.0 * p[2]) : s.w) / 2;
       ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(r, 0.6), 0, Math.PI * 2); ctx.fill();
     } else if (s.kind !== 'fountain' || s.tool === 'hl' || s.sharp) {
       ctx.lineWidth = s.w;
@@ -34,7 +34,7 @@ const R = (() => {
         const x = p[i * 3], y = p[i * 3 + 1];
         const last = i === n - 1;
         const mx = last ? x : (x + p[i * 3 + 3]) / 2, my = last ? y : (y + p[i * 3 + 4]) / 2;
-        ctx.lineWidth = s.w * (0.35 + 1.3 * p[i * 3 + 2]);
+        ctx.lineWidth = s.w * (0.5 + 1.0 * p[i * 3 + 2]);
         ctx.beginPath(); ctx.moveTo(px, py); ctx.quadraticCurveTo(x, y, mx, my); ctx.stroke();
         px = mx; py = my;
       }
