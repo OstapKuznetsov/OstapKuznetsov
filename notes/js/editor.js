@@ -23,16 +23,21 @@ const Editor = (() => {
   const PEN_COLORS = ['#1c1c1e', '#2453c6', '#d2343c', '#1e8a4c', '#6b3fc4'];
   const HL_COLORS = ['#ffd43b', '#8ce99a', '#ff8fb1', '#74c0fc', '#ffa94d'];
   // your own colours, picked from the spectrum: one list for pen/shapes/text, one for the highlighter
-  if (!Array.isArray(O.myInk)) O.myInk = [];
-  if (!Array.isArray(O.myHl)) O.myHl = [];
-  [O.pen, O.shape, O.text].forEach((o) => { if (!PEN_COLORS.includes(o.c) && !O.myInk.includes(o.c)) O.myInk.push(o.c); });
-  if (!HL_COLORS.includes(O.hl.c) && !O.myHl.includes(O.hl.c)) O.myHl.push(O.hl.c);
-  const MAX_MY = 8;
+  // Palettes you can edit: every colour (also the default ones) can be removed,
+  // and your own colours are added from the spectrum. One palette for
+  // pen/shapes/text, one for the highlighter.
+  const uniq = (a) => [...new Set(a)];
+  if (!Array.isArray(O.palInk)) O.palInk = uniq([...PEN_COLORS, ...(O.myInk || [])]);
+  if (!Array.isArray(O.palHl)) O.palHl = uniq([...HL_COLORS, ...(O.myHl || [])]);
+  delete O.myInk; delete O.myHl;
+  [O.pen, O.shape, O.text].forEach((o) => { if (!O.palInk.includes(o.c)) O.palInk.push(o.c); });
+  if (!O.palHl.includes(O.hl.c)) O.palHl.push(O.hl.c);
+  const MAX_PAL = 14;
   const PEN_SIZES = [1.8, 3.2, 5.5], HL_SIZES = [14, 24, 36], ER_SIZES = [8, 14, 26], TEXT_SIZES = [22, 30, 44];
 
   const TOOLS = [
     ['pen', 'pen', 'Pióro (P)'], ['hl', 'highlighter', 'Zakreślacz (H)'], ['eraser', 'eraser', 'Gumka (E)'], ['lasso', 'lasso', 'Lasso (L)'],
-    ['shape', 'shapes', 'Kształty (S)'], ['text', 'text', 'Tekst (T)'], '-', ['image', 'image', 'Wstaw obraz'], ['laser', 'laser', 'Wskaźnik laserowy (K)'],
+    ['shape', 'shapes', 'Kształty (S)'], ['text', 'text', 'Tekst (T)'], '-', ['image', 'image', 'Wstaw obraz'], ['sticker', 'sticker', 'Naklejki'], ['laser', 'laser', 'Wskaźnik laserowy (K)'],
   ];
 
   const top = (i) => i * (PH + GAP);
@@ -41,7 +46,7 @@ const Editor = (() => {
 
   // ======================= open / close =======================
   function init() {
-    vp = $('viewport'); world = $('world'); ov = $('overlay'); octx = ov.getContext('2d'); ink = $('ink'); ictx = ink.getContext('2d');
+    vp = $('viewport'); world = $('world'); ov = $('overlay'); octx = ov.getContext('2d'); ink = $('ink'); ictx = ink.getContext('2d'); paperCv = $('paperCv'); pctx = paperCv.getContext('2d');
     UI.fillIcons($('editor'));
     renderTools();
     $('edBack').onclick = close;
@@ -110,7 +115,6 @@ const Editor = (() => {
     pe = pages.map((p, i) => {
       const el = document.createElement('div'); el.className = 'page';
       el.style.cssText = `top:${top(i)}px;width:${PW}px;height:${PH}px`;
-      Paper.css(el, p.paper);
       const imgs = document.createElement('div'); imgs.className = 'layer-img';
       const txts = document.createElement('div'); txts.className = 'layer-txt';
       el.append(imgs, txts);
@@ -161,7 +165,7 @@ const Editor = (() => {
   }
   function resizeOverlay() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
-    ov.width = ink.width = Math.round(vp.clientWidth * dpr); ov.height = ink.height = Math.round(vp.clientHeight * dpr);
+    ov.width = ink.width = paperCv.width = Math.round(vp.clientWidth * dpr); ov.height = ink.height = paperCv.height = Math.round(vp.clientHeight * dpr);
     drawOverlay(); updateCanvases();
   }
 
@@ -169,7 +173,7 @@ const Editor = (() => {
   // Finished ink is drawn on one canvas that matches the screen pixel for pixel,
   // so it stays exactly as sharp as while writing. While panning or zooming we
   // show cheap cached page pictures and redraw sharp lines once movement stops.
-  const CACHE_RES = 1.5;
+  let paperCv = null, pctx = null;
   let ink = null, ictx = null, inkRaf = 0, inkWant = null, sharpT = 0;
   function pageTf(ctx, i) { ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, -v.x * v.z * dpr, (top(i) - v.y) * v.z * dpr); }
   function requestInk(mode) {
@@ -177,17 +181,22 @@ const Editor = (() => {
     if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; const m = inkWant; inkWant = null; drawInk(m === 'fast'); });
   }
   function updateCanvases() { clearTimeout(sharpT); requestInk('sharp'); }
+  const minW = () => 1.25 / (dpr * v.z);   // never thinner than ~1 screen pixel
   function drawInk(fast) {
     if (!ictx) return;
     ictx.setTransform(1, 0, 0, 1, 0, 0);
     ictx.clearRect(0, 0, ink.width, ink.height);
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.clearRect(0, 0, paperCv.width, paperCv.height);
     if (!nb) return;
     const W = vp.clientWidth / v.z, H = vp.clientHeight / v.z;
-    const x0 = v.x, x1 = v.x + W, y0 = v.y, y1 = v.y + H;
+    const x0 = v.x, x1 = v.x + W, y0 = v.y, y1 = v.y + H, mw = minW();
     pe.forEach((rec, i) => {
       const t = top(i);
       if (t + PH < y0 - H || t > y1 + H) { releaseCanvas(rec); return; }
       if (t + PH < y0 || t > y1) return;
+      // paper is drawn at screen resolution too, so its lines stay crisp when zoomed out
+      pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z));
       pageTf(ictx, i);
       if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); return; }
       ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip();
@@ -196,7 +205,7 @@ const Editor = (() => {
         if (it.t !== 'stroke') continue;
         const b = R.strokeBBox(it);
         if (b.x > x1 || b.x + b.w < x0 || b.y > py1 || b.y + b.h < py0) continue;
-        R.drawStroke(ictx, it);
+        R.drawStroke(ictx, it, mw);
       }
       ictx.restore();
     });
@@ -206,15 +215,19 @@ const Editor = (() => {
     pe[i].cacheDirty = true;
     if (!ictx) return;
     pageTf(ictx, i);
-    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st); ictx.restore();
+    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st, minW()); ictx.restore();
   }
+  // a cached picture of the page used while moving; its resolution follows the zoom
+  // (a picture much bigger than the screen would turn grainy when shrunk)
   function pageCache(rec) {
-    if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cache.width = PW * CACHE_RES; rec.cache.height = PH * CACHE_RES; rec.cacheDirty = true; }
+    const want = clamp(Math.round(v.z * dpr * 2) / 2, 0.5, 2);
+    if (rec.cache && (want / rec.cacheRes > 1.5 || rec.cacheRes / want > 1.5)) releaseCanvas(rec);
+    if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cacheRes = want; rec.cache.width = PW * want; rec.cache.height = PH * want; rec.cacheDirty = true; }
     if (rec.cacheDirty) {
-      const c = rec.cache.getContext('2d');
+      const c = rec.cache.getContext('2d'), k = rec.cacheRes;
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, rec.cache.width, rec.cache.height);
-      c.setTransform(CACHE_RES, 0, 0, CACHE_RES, 0, 0);
-      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it);
+      c.setTransform(k, 0, 0, k, 0, 0);
+      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it, 1 / k);
       rec.cacheDirty = false;
     }
     return rec.cache;
@@ -794,7 +807,11 @@ const Editor = (() => {
     const canColor = items.some((it) => it.t !== 'img');
     const btn = (icon, text, fn) => { const b = UI.h(`<button>${ICON(icon)}<span>${text}</span></button>`); b.onclick = fn; m.appendChild(b); };
     if (canColor) btn('palette', 'Kolor', (e) => colorMenu(e.currentTarget));
-    if (items.length === 1 && items[0].t === 'img') { const pi = sel.pi, it = items[0]; btn('crop', 'Przytnij', () => cropImage(pi, it)); }
+    if (items.length === 1 && items[0].t === 'img') {
+      const pi = sel.pi, it = items[0];
+      btn('crop', 'Przytnij', () => cropImage(pi, it));
+      btn('sticker', 'Naklejka', async () => { await Stickers.addOwn(it.src); UI.toast('Dodano do „Moje naklejki”'); });
+    }
     btn('copy', 'Duplikuj', duplicateSel);
     btn('trash', 'Usuń', deleteSel);
     m.hidden = false;
@@ -809,7 +826,7 @@ const Editor = (() => {
     m.style.left = clamp(sx - mw / 2, 8, W - mw - 8) + 'px'; m.style.top = clamp(y, 8, vp.clientHeight - mh - 8) + 'px';
   }
   function colorMenu(anchor) {
-    const cols = [...new Set([...PEN_COLORS, ...O.myInk, ...HL_COLORS.slice(0, 3), ...O.myHl, '#ffffff'])];
+    const cols = uniq([...O.palInk, ...O.palHl, '#ffffff']);
     UI.menu(anchor, cols.map((c) => ({ text: c === '#ffffff' ? 'biały' : ' ', icon: null, on: () => recolor(c), _c: c })), { align: 'left' });
     // replace the plain rows with colour dots
     const menu = document.querySelector('.menu');
@@ -1004,6 +1021,24 @@ const Editor = (() => {
     UI.toast('Przycięto zdjęcie', 1400);
   }
 
+  // a sticker goes in the middle of what you see, selected so you can move or resize it
+  async function insertSticker(src) {
+    commitText(); clearSel();
+    const im = await R.loadImg(src);
+    const ratio = im ? im.naturalHeight / im.naturalWidth : 1;
+    const pi = currentPage(), ty = top(pi);
+    const w = ratio > 1 ? 200 / ratio : 200, h = w * ratio;
+    const cx = clamp(v.x + vp.clientWidth / v.z / 2, w / 2 + 10, PW - w / 2 - 10);
+    const cy = clamp(v.y + vp.clientHeight / v.z / 2 - ty, h / 2 + 10, PH - h / 2 - 10);
+    let x = cx - w / 2, y = cy - h / 2;
+    // don't drop a new sticker exactly on top of the previous one
+    while (pages[pi].items.some((o) => o.t === 'img' && Math.abs(o.x - x) < 8 && Math.abs(o.y - y) < 8) && y + h < PH - 40) { x = Math.min(x + 36, PW - w - 10); y += 36; }
+    const it = { t: 'img', id: uid(), x: r1(x), y: r1(y), w: r1(w), h: r1(h), src };
+    pushUndo(pi); pages[pi].items = [...pages[pi].items, it];
+    renderDom(pe[pi]); markDirty(pages[pi]);
+    setTool('lasso'); setSel(pi, new Set([it.id]));
+  }
+
   // ---------- laser pointer ----------
   let laser = [], laserRaf = 0;
   function laserAction(s) {
@@ -1031,8 +1066,8 @@ const Editor = (() => {
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, ov.width, ov.height);
     if (!nb) return;
-    if (live) { worldTf(live.pi); R.drawStroke(octx, live.s); }
-    if (shapeLive && shapeLive.s.pts.length) { worldTf(shapeLive.pi); R.drawStroke(octx, shapeLive.s); }
+    if (live) { worldTf(live.pi); R.drawStroke(octx, live.s, minW()); }
+    if (shapeLive && shapeLive.s.pts.length) { worldTf(shapeLive.pi); R.drawStroke(octx, shapeLive.s, minW()); }
     if (lassoPts) {
       worldTf(lassoPts.pi);
       octx.beginPath(); lassoPts.pts.forEach(([x, y], i) => (i ? octx.lineTo(x, y) : octx.moveTo(x, y)));
@@ -1072,7 +1107,7 @@ const Editor = (() => {
       if (t === '-') { box.appendChild(UI.h('<span class="sep"></span>')); return; }
       const [id, icon, title] = t;
       const b = UI.h(`<button class="tool" data-tool="${id}" title="${title}" aria-label="${title}">${ICON(icon)}<span class="tc"></span></button>`);
-      b.onclick = () => (id === 'image' ? $('fileImage').click() : setTool(id, true));
+      b.onclick = () => (id === 'image' ? $('fileImage').click() : id === 'sticker' ? Stickers.open(insertSticker) : setTool(id, true));
       box.appendChild(b);
     });
   }
@@ -1091,27 +1126,32 @@ const Editor = (() => {
   function renderOpts() {
     const box = $('toolOpts'); box.innerHTML = '';
     const sep = () => box.appendChild(UI.h('<span class="opt-sep"></span>'));
-    const colors = (o, list) => {
-      const mine = o === O.hl ? O.myHl : O.myInk;
+    const colors = (o) => {
+      const pal = o === O.hl ? O.palHl : O.palInk;
+      const defaults = o === O.hl ? HL_COLORS : PEN_COLORS;
       const mark = () => { box.querySelectorAll('.col').forEach((x) => x.classList.toggle('on', x.dataset.c === o.c)); setToolMarks(); };
       const pick = (c) => { o.c = c; saveOpts(); mark(); };
-      const swatch = (c, own) => {
-        const b = UI.h(`<button class="col ${own ? 'mine' : ''}" data-c="${c}" style="--c:${c}" aria-label="Kolor"></button>`);
+      const swatch = (c) => {
+        const b = UI.h(`<button class="col" data-c="${c}" style="--c:${c}" aria-label="Kolor"></button>`);
         b.onclick = () => {
-          if (own && o.c === c) {   // tapping your selected colour again offers to remove it
-            UI.menu(b, [{ icon: 'trash', text: 'Usuń ten kolor', danger: true, on: () => {
-              mine.splice(mine.indexOf(c), 1);
-              if (o.c === c) o.c = list[0];
-              saveOpts(); renderOpts();
-            } }], { align: 'left' });
-            return;
-          }
-          pick(c);
+          if (o.c !== c) { pick(c); return; }
+          // tapping the selected colour again: remove it, or bring back the default colours
+          const items = [];
+          if (pal.length > 1) items.push({ icon: 'trash', text: 'Usuń ten kolor', danger: true, on: () => {
+            pal.splice(pal.indexOf(c), 1);
+            [O.pen, O.shape, O.text, O.hl].forEach((t) => { const tp = t === O.hl ? O.palHl : O.palInk; if (tp === pal && !pal.includes(t.c)) t.c = pal[0]; });
+            saveOpts(); renderOpts();
+          } });
+          if (defaults.some((d) => !pal.includes(d))) items.push({ icon: 'restore', text: 'Przywróć domyślne kolory', on: () => {
+            defaults.forEach((d, i) => { if (!pal.includes(d)) pal.splice(Math.min(i, pal.length), 0, d); });
+            saveOpts(); renderOpts();
+          } });
+          if (!items.length) items.push({ label: 'Ostatni kolor — nie można go usunąć' });
+          UI.menu(b, items, { align: 'left' });
         };
         return b;
       };
-      list.forEach((c) => box.appendChild(swatch(c, false)));
-      mine.forEach((c) => box.appendChild(swatch(c, true)));
+      pal.forEach((c) => box.appendChild(swatch(c)));
       // "+" opens the colour spectrum; the colour you choose is added to the palette
       const add = UI.h(`<label class="col custom add" aria-label="Dodaj własny kolor"><span>${ICON('plus')}</span><input type="color" value="${o.c}"></label>`);
       const inp = add.querySelector('input');
@@ -1120,15 +1160,14 @@ const Editor = (() => {
       inp.addEventListener('input', () => { o.c = inp.value; mark(); });
       inp.addEventListener('change', () => {
         const c = inp.value.toLowerCase();
-        if (list.includes(c)) { pick(c); return; }
-        if (added && mine.includes(added)) {
-          const el = box.querySelector(`.col.mine[data-c="${added}"]`);
-          mine.splice(mine.indexOf(added), 1, c);
-          if (el) el.replaceWith(swatch(c, true));
-        } else if (!mine.includes(c)) {
-          mine.push(c);
-          if (mine.length > MAX_MY) { const old = mine.shift(); const el = box.querySelector(`.col.mine[data-c="${old}"]`); if (el) el.remove(); }
-          add.before(swatch(c, true));
+        if (added && pal.includes(added) && !pal.includes(c)) {
+          const el = box.querySelector(`.col[data-c="${added}"]`);
+          pal.splice(pal.indexOf(added), 1, c);
+          if (el) el.replaceWith(swatch(c));
+        } else if (!pal.includes(c)) {
+          pal.push(c);
+          if (pal.length > MAX_PAL) { const old = pal.shift(); const el = box.querySelector(`.col[data-c="${old}"]`); if (el) el.remove(); }
+          add.before(swatch(c));
         }
         added = c;
         pick(c);
@@ -1146,9 +1185,9 @@ const Editor = (() => {
     };
     if (tool === 'pen') {
       seg([['fountain', 'Pióro'], ['ball', 'Długopis']], O.pen.kind, (k) => { O.pen.kind = k; saveOpts(); renderOpts(); });
-      sep(); colors(O.pen, PEN_COLORS); sep(); sizes(O.pen, 'w', PEN_SIZES);
+      sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES);
     } else if (tool === 'hl') {
-      colors(O.hl, HL_COLORS); sep(); sizes(O.hl, 'w', HL_SIZES);
+      colors(O.hl); sep(); sizes(O.hl, 'w', HL_SIZES);
     } else if (tool === 'eraser') {
       seg([['part', 'Część'], ['whole', 'Cała linia']], O.eraser.mode, (m) => { O.eraser.mode = m; saveOpts(); renderOpts(); });
       sep(); sizes(O.eraser, 'size', ER_SIZES); sep();
@@ -1156,10 +1195,10 @@ const Editor = (() => {
       b.onclick = clearPage; box.appendChild(b);
     } else if (tool === 'shape') {
       seg([['line', 'Linia', 'line'], ['arrow', 'Strzałka', 'arrow'], ['rect', 'Prostokąt', 'rect'], ['ellipse', 'Elipsa', 'ellipse'], ['tri', 'Trójkąt', 'triangle']], O.shape.type, (t) => { O.shape.type = t; saveOpts(); renderOpts(); });
-      sep(); colors(O.shape, PEN_COLORS); sep(); sizes(O.shape, 'w', PEN_SIZES);
+      sep(); colors(O.shape); sep(); sizes(O.shape, 'w', PEN_SIZES);
     } else if (tool === 'text') {
       seg([[22, 'Mały'], [30, 'Średni'], [44, 'Duży']], O.text.size, (s) => { O.text.size = s; saveOpts(); renderOpts(); });
-      sep(); colors(O.text, PEN_COLORS);
+      sep(); colors(O.text);
       box.appendChild(UI.h('<span class="opt-hint">Stuknij stronę, aby pisać</span>'));
     } else if (tool === 'lasso') {
       box.appendChild(UI.h('<span class="opt-hint">Obrysuj pismo albo stuknij zdjęcie lub tekst, aby je zaznaczyć</span>'));
@@ -1215,7 +1254,7 @@ const Editor = (() => {
   function setPaper(i, paper, all) {
     (all ? pages : [pages[i]]).forEach((p) => { p.paper = paper; dirty.add(p); });
     if (all) nb.paper = paper;
-    pe.forEach((rec) => Paper.css(rec.el, rec.page.paper));
+    updateCanvases();
     markDirty(pages[i]);
     if (!$('pagesPanel').hidden) renderPanel();
   }

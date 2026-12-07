@@ -282,7 +282,7 @@ const Library = (() => {
   async function exportBackup() {
     const done = UI.busy('Przygotowuję kopię…');
     try {
-      const data = { app: 'zeszyt', v: 1, at: Date.now(), notebooks: await DB.all('notebooks'), folders: await DB.all('folders'), pages: await DB.all('pages') };
+      const data = { app: 'zeszyt', v: 1, at: Date.now(), notebooks: await DB.all('notebooks'), folders: await DB.all('folders'), pages: await DB.all('pages'), stickers: await DB.all('stickers') };
       const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
       done();
       const d = new Date();
@@ -296,6 +296,7 @@ const Library = (() => {
       if (data.app !== 'zeszyt' || !Array.isArray(data.notebooks)) throw new Error('bad');
       await DB.putMany('pages', data.pages || []);
       await DB.putMany('folders', data.folders || []);
+      await DB.putMany('stickers', data.stickers || []);
       await DB.putMany('notebooks', data.notebooks);
       App.notebooks = await DB.all('notebooks'); App.folders = await DB.all('folders');
       done(); UI.closeMenu(); document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());

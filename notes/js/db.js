@@ -2,13 +2,12 @@
 const DB = (() => {
   let db = null;
   const open = () => new Promise((res, rej) => {
-    const r = indexedDB.open('zeszyt', 1);
+    const r = indexedDB.open('zeszyt', 2);
     r.onupgradeneeded = () => {
       const d = r.result;
-      d.createObjectStore('notebooks', { keyPath: 'id' });
-      d.createObjectStore('pages', { keyPath: 'id' });
-      d.createObjectStore('folders', { keyPath: 'id' });
-      d.createObjectStore('meta', { keyPath: 'k' });
+      // version 1: notebooks, pages, folders, settings; version 2: own stickers
+      ['notebooks', 'pages', 'folders', 'stickers'].forEach((n) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id' }); });
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'k' });
     };
     r.onsuccess = () => { db = r.result; res(db); };
     r.onerror = () => rej(r.error);

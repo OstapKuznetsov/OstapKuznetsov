@@ -47,6 +47,7 @@ const ICONS = (() => {
     down: I('<path d="M12 5v14M6 13l6 6 6-6"/>'),
     zoom: I('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/><path d="M8.5 11h5"/>'),
     pencil: I('<path d="M17 3l4 4L8 20H4v-4z"/><path d="M4 16l4 4"/>'),
+    sticker: I('<path d="M20 12.5V5a1.5 1.5 0 0 0-1.5-1.5h-13A1.5 1.5 0 0 0 4 5v14a1.5 1.5 0 0 0 1.5 1.5H12z"/><path d="M12 20.5V14a1.5 1.5 0 0 1 1.5-1.5H20"/><path d="M8.5 9.5h.01M14.5 9.5h.01"/><path d="M8.5 14q1.4 1.6 3 1.6"/>'),
     crop: I('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>'),
     file: I('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
   };

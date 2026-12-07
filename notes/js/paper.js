@@ -33,19 +33,25 @@ const Paper = (() => {
     }
   }
   // The same paper drawn on a canvas (for PDF, PNG and thumbnails).
-  function draw(ctx, type) {
+  // px: size of one device pixel in page units (keeps lines at least one pixel wide)
+  function draw(ctx, type, px = 0) {
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
     if (type === 'lined') {
+      const lw = Math.max(1.5, px);
       ctx.fillStyle = C.line;
-      for (let y = TOP + LINE - 1.5; y < PH; y += LINE) ctx.fillRect(0, y, PW, 1.5);
-      ctx.fillStyle = C.margin; ctx.fillRect(MARGIN - 1, 0, 2, PH);
+      for (let y = TOP + LINE - 1.5; y < PH; y += LINE) ctx.fillRect(0, y, PW, lw);
+      ctx.fillStyle = C.margin; ctx.fillRect(MARGIN - 1, 0, Math.max(2, px), PH);
     } else if (type === 'grid') {
+      const lw = Math.max(1.3, px);
       ctx.fillStyle = C.grid;
-      for (let x = (PW % CELL) / 2; x < PW; x += CELL) ctx.fillRect(x, 0, 1.3, PH);
-      for (let y = (PH % CELL) / 2; y < PH; y += CELL) ctx.fillRect(0, y, PW, 1.3);
+      for (let x = (PW % CELL) / 2; x < PW; x += CELL) ctx.fillRect(x, 0, lw, PH);
+      for (let y = (PH % CELL) / 2; y < PH; y += CELL) ctx.fillRect(0, y, PW, lw);
     } else if (type === 'dots') {
+      const r = Math.max(1.9, px * 0.8);
       ctx.fillStyle = C.dot;
-      for (let x = (PW % DOT) / 2; x < PW; x += DOT) for (let y = (PH % DOT) / 2; y < PH; y += DOT) { ctx.beginPath(); ctx.arc(x, y, 1.9, 0, 7); ctx.fill(); }
+      ctx.beginPath();
+      for (let x = (PW % DOT) / 2; x < PW; x += DOT) for (let y = (PH % DOT) / 2; y < PH; y += DOT) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, 7); }
+      ctx.fill();
     }
   }
   return { types, css, draw, name: (id) => (types.find((t) => t.id === id) || types[0]).name };

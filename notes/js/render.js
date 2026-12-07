@@ -4,18 +4,20 @@ const R = (() => {
   const LH = 1.3;
   const bbCache = new WeakMap();
 
-  function drawStroke(ctx, s) {
+  // minW: thinnest allowed line (in page units) so lines never vanish when zoomed out
+  function drawStroke(ctx, s, minW = 0) {
     const p = s.pts, n = p.length / 3;
     if (!n) return;
     ctx.save();
     ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     if (s.tool === 'hl') { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply'; }
+    const fountain = s.kind === 'fountain' && s.tool !== 'hl' && !s.sharp;
     if (n === 1) {
-      const r = (s.kind === 'fountain' ? s.w * (0.5 + 1.0 * p[2]) : s.w) / 2;
+      const r = Math.max(fountain ? s.w * (0.5 + 1.0 * p[2]) : s.w, minW) / 2;
       ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(r, 0.6), 0, Math.PI * 2); ctx.fill();
-    } else if (s.kind !== 'fountain' || s.tool === 'hl' || s.sharp) {
-      ctx.lineWidth = s.w;
+    } else if (!fountain) {
+      ctx.lineWidth = Math.max(s.w, minW);
       ctx.beginPath(); ctx.moveTo(p[0], p[1]);
       if (s.sharp || n === 2) {
         for (let i = 1; i < n; i++) ctx.lineTo(p[i * 3], p[i * 3 + 1]);
@@ -28,18 +30,41 @@ const R = (() => {
       }
       ctx.stroke();
     } else {
-      // fountain pen: width follows pressure
-      let px = p[0], py = p[1];
-      for (let i = 1; i < n; i++) {
-        const x = p[i * 3], y = p[i * 3 + 1];
-        const last = i === n - 1;
-        const mx = last ? x : (x + p[i * 3 + 3]) / 2, my = last ? y : (y + p[i * 3 + 4]) / 2;
-        ctx.lineWidth = s.w * (0.5 + 1.0 * p[i * 3 + 2]);
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.quadraticCurveTo(x, y, mx, my); ctx.stroke();
-        px = mx; py = my;
-      }
+      fountainPath(ctx, s, minW);
+      ctx.fill();
     }
     ctx.restore();
+  }
+
+  // Fountain pen: the whole stroke is one filled outline whose width follows
+  // the pressure. One shape (instead of many small pieces) keeps the edges
+  // smooth at every zoom level.
+  function fountainPath(ctx, s, minW) {
+    const p = s.pts, P = [];
+    for (let i = 0; i < p.length; i += 3) {
+      const last = P[P.length - 1];
+      if (last && Math.hypot(p[i] - last[0], p[i + 1] - last[1]) < 0.4) continue;
+      P.push([p[i], p[i + 1], Math.max(s.w * (0.5 + 1.0 * p[i + 2]), minW) / 2]);
+    }
+    if (P.length < 2) { const q = P[0] || [p[0], p[1], s.w / 2]; ctx.beginPath(); ctx.arc(q[0], q[1], q[2], 0, Math.PI * 2); return; }
+    const n = P.length, L = [], Rt = [], ang = [];
+    for (let i = 0; i < n; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+      let tx = b[0] - a[0], ty = b[1] - a[1]; const d = Math.hypot(tx, ty) || 1; tx /= d; ty /= d;
+      const nx = -ty, ny = tx, r = P[i][2];
+      L.push([P[i][0] + nx * r, P[i][1] + ny * r]); Rt.push([P[i][0] - nx * r, P[i][1] - ny * r]); ang.push(Math.atan2(ny, nx));
+    }
+    const side = (pts) => {
+      for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+      ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    };
+    ctx.beginPath();
+    ctx.moveTo(L[0][0], L[0][1]);
+    side(L);
+    ctx.arc(P[n - 1][0], P[n - 1][1], P[n - 1][2], ang[n - 1], ang[n - 1] - Math.PI, true);   // round end
+    side(Rt.slice().reverse());
+    ctx.arc(P[0][0], P[0][1], P[0][2], ang[0] + Math.PI, ang[0], true);                       // round start
+    ctx.closePath();
   }
 
   function strokeBBox(s) {
