@@ -177,7 +177,12 @@ const Editor = (() => {
   let paperCv = null, pctx = null;
   let ink = null, ictx = null, inkRaf = 0, inkWant = null, sharpT = 0;
   function pageTf(ctx, i) { ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, -v.x * v.z * dpr, (top(i) - v.y) * v.z * dpr); }
+  // How long a full sharp redraw takes (smoothed). While it is cheap, the ink is
+  // redrawn sharp on every frame, even while panning or pinching, so it never
+  // shows a stretched picture. Only heavy pages fall back to cached pictures.
+  let sharpCost = 0;
   function requestInk(mode) {
+    if (mode === 'fast' && sharpCost < 6) mode = 'sharp';
     inkWant = inkWant === 'sharp' || mode === 'sharp' ? 'sharp' : 'fast';
     if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; const m = inkWant; inkWant = null; drawInk(m === 'fast'); });
   }
@@ -192,6 +197,7 @@ const Editor = (() => {
     if (!nb) return;
     const W = vp.clientWidth / v.z, H = vp.clientHeight / v.z;
     const x0 = v.x, x1 = v.x + W, y0 = v.y, y1 = v.y + H, mw = minW();
+    const t0 = performance.now();
     pe.forEach((rec, i) => {
       const t = top(i);
       if (t + PH < y0 - H || t > y1 + H) { releaseCanvas(rec); return; }
@@ -211,6 +217,7 @@ const Editor = (() => {
       }
       ictx.restore();
     });
+    if (!fast) sharpCost = sharpCost * 0.6 + (performance.now() - t0) * 0.4;
   }
   // add one stroke to the screen without redrawing everything
   function inkStroke(i, st) {
@@ -223,7 +230,7 @@ const Editor = (() => {
   // a cached picture of the page used while moving; its resolution follows the zoom
   // (a picture much bigger than the screen would turn grainy when shrunk)
   function pageCache(rec) {
-    const want = clamp(Math.round(v.z * dpr * 2) / 2, 0.5, 2);
+    const want = clamp(Math.round(v.z * dpr * 2) / 2, 0.5, 2.5);
     if (rec.cache && (want / rec.cacheRes > 1.5 || rec.cacheRes / want > 1.5)) releaseCanvas(rec);
     if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cacheRes = want; rec.cache.width = PW * want; rec.cache.height = PH * want; rec.cacheDirty = true; }
     if (rec.cacheDirty) {
