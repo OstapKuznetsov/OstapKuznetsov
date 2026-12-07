@@ -22,6 +22,12 @@ const Editor = (() => {
   const saveOpts = () => localStorage.setItem('zeszyt-tools', JSON.stringify(O));
   const PEN_COLORS = ['#1c1c1e', '#2453c6', '#d2343c', '#1e8a4c', '#6b3fc4'];
   const HL_COLORS = ['#ffd43b', '#8ce99a', '#ff8fb1', '#74c0fc', '#ffa94d'];
+  // your own colours, picked from the spectrum: one list for pen/shapes/text, one for the highlighter
+  if (!Array.isArray(O.myInk)) O.myInk = [];
+  if (!Array.isArray(O.myHl)) O.myHl = [];
+  [O.pen, O.shape, O.text].forEach((o) => { if (!PEN_COLORS.includes(o.c) && !O.myInk.includes(o.c)) O.myInk.push(o.c); });
+  if (!HL_COLORS.includes(O.hl.c) && !O.myHl.includes(O.hl.c)) O.myHl.push(O.hl.c);
+  const MAX_MY = 8;
   const PEN_SIZES = [1.8, 3.2, 5.5], HL_SIZES = [14, 24, 36], ER_SIZES = [8, 14, 26], TEXT_SIZES = [22, 30, 44];
 
   const TOOLS = [
@@ -35,7 +41,7 @@ const Editor = (() => {
 
   // ======================= open / close =======================
   function init() {
-    vp = $('viewport'); world = $('world'); ov = $('overlay'); octx = ov.getContext('2d');
+    vp = $('viewport'); world = $('world'); ov = $('overlay'); octx = ov.getContext('2d'); ink = $('ink'); ictx = ink.getContext('2d');
     UI.fillIcons($('editor'));
     renderTools();
     $('edBack').onclick = close;
@@ -45,7 +51,7 @@ const Editor = (() => {
     $('ppClose').onclick = () => togglePanel(false);
     $('btnAddPage').onclick = () => addPage(currentPage());
     $('btnMore').onclick = (e) => moreMenu(e.currentTarget);
-    $('fileImage').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) insertImage(f); };
+    $('fileImage').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) insertImages(fs); };
     bindInput();
     let lastW = 0;
     new ResizeObserver(() => {
@@ -78,8 +84,10 @@ const Editor = (() => {
     commitText(); clearSel(); flush();
     pe.forEach(releaseCanvas);
     world.innerHTML = ''; pe = []; pages = []; nb = null;
+    drawInk(false);
     $('editor').hidden = true; $('library').hidden = false;
     Library.render();
+    if (App.reloadOnClose) setTimeout(() => location.reload(), 400);
   }
 
   // ======================= saving =======================
@@ -107,7 +115,7 @@ const Editor = (() => {
       const txts = document.createElement('div'); txts.className = 'layer-txt';
       el.append(imgs, txts);
       world.appendChild(el);
-      const rec = { el, imgs, txts, canvas: null, res: 0, page: p, nodes: new Map() };
+      const rec = { el, imgs, txts, cache: null, cacheDirty: true, page: p, nodes: new Map() };
       renderDom(rec);
       return rec;
     });
@@ -116,7 +124,7 @@ const Editor = (() => {
     add.addEventListener('pointerup', (e) => { if (!gesture && !action) addPage(pages.length - 1); });
     world.appendChild(add);
     applyView();
-    updateCanvases(true);
+    updateCanvases();
   }
   const contentH = () => top(pages.length) + 150;
 
@@ -126,7 +134,7 @@ const Editor = (() => {
     if (W > 900 && PW * v.z > 980) v.z = 980 / PW;
     v.x = -(W / v.z - PW) / 2;
     v.y = top(pageIdx) - 16 / v.z;
-    clampView(); applyView(); updateCanvases(true);
+    clampView(); applyView(); updateCanvases();
   }
   function clampView() {
     const W = vp.clientWidth, H = vp.clientHeight;
@@ -136,14 +144,14 @@ const Editor = (() => {
     else v.x = clamp(v.x, -30 / v.z, PW - W / v.z + 30 / v.z);
     v.y = clamp(v.y, -60 / v.z, Math.max(-60 / v.z, contentH() - H / v.z + 40 / v.z));
   }
-  let canvT = 0;
   function applyView() {
     world.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`;
     const cur = currentPage();
     $('pageInd').textContent = `${cur + 1} / ${pages.length}`;
     drawOverlay();
-    clearTimeout(canvT);
-    canvT = setTimeout(() => updateCanvases(false), gesture ? 220 : 90);
+    requestInk('fast');
+    clearTimeout(sharpT);
+    sharpT = setTimeout(() => requestInk('sharp'), gesture ? 160 : 70);
     if (sel) placeSelMenu();
   }
   function currentPage() {
@@ -153,33 +161,66 @@ const Editor = (() => {
   }
   function resizeOverlay() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
-    ov.width = Math.round(vp.clientWidth * dpr); ov.height = Math.round(vp.clientHeight * dpr);
-    drawOverlay();
+    ov.width = ink.width = Math.round(vp.clientWidth * dpr); ov.height = ink.height = Math.round(vp.clientHeight * dpr);
+    drawOverlay(); updateCanvases();
   }
 
-  // ink canvases exist only for pages near the screen (saves iPad memory)
-  function targetRes() { return clamp(Math.round(v.z * dpr * 4) / 4, 0.75, 2.75); }
-  function updateCanvases(force) {
+  // ======================= ink =======================
+  // Finished ink is drawn on one canvas that matches the screen pixel for pixel,
+  // so it stays exactly as sharp as while writing. While panning or zooming we
+  // show cheap cached page pictures and redraw sharp lines once movement stops.
+  const CACHE_RES = 1.5;
+  let ink = null, ictx = null, inkRaf = 0, inkWant = null, sharpT = 0;
+  function pageTf(ctx, i) { ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, -v.x * v.z * dpr, (top(i) - v.y) * v.z * dpr); }
+  function requestInk(mode) {
+    inkWant = inkWant === 'sharp' || mode === 'sharp' ? 'sharp' : 'fast';
+    if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; const m = inkWant; inkWant = null; drawInk(m === 'fast'); });
+  }
+  function updateCanvases() { clearTimeout(sharpT); requestInk('sharp'); }
+  function drawInk(fast) {
+    if (!ictx) return;
+    ictx.setTransform(1, 0, 0, 1, 0, 0);
+    ictx.clearRect(0, 0, ink.width, ink.height);
     if (!nb) return;
-    const H = vp.clientHeight / v.z, y0 = v.y - H * 0.6, y1 = v.y + H * 1.6, res = targetRes();
+    const W = vp.clientWidth / v.z, H = vp.clientHeight / v.z;
+    const x0 = v.x, x1 = v.x + W, y0 = v.y, y1 = v.y + H;
     pe.forEach((rec, i) => {
-      const t = top(i), near = t + PH > y0 && t < y1;
-      if (!near) { releaseCanvas(rec); return; }
-      if (!rec.canvas || (rec.res !== res && !gesture) || force) {
-        if (!rec.canvas) { rec.canvas = document.createElement('canvas'); rec.canvas.className = 'ink'; rec.el.appendChild(rec.canvas); }
-        if (rec.res !== res) { rec.res = res; rec.canvas.width = Math.round(PW * res); rec.canvas.height = Math.round(PH * res); }
-        renderInk(rec);
+      const t = top(i);
+      if (t + PH < y0 - H || t > y1 + H) { releaseCanvas(rec); return; }
+      if (t + PH < y0 || t > y1) return;
+      pageTf(ictx, i);
+      if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); return; }
+      ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip();
+      const py0 = y0 - t, py1 = y1 - t;
+      for (const it of rec.page.items) {
+        if (it.t !== 'stroke') continue;
+        const b = R.strokeBBox(it);
+        if (b.x > x1 || b.x + b.w < x0 || b.y > py1 || b.y + b.h < py0) continue;
+        R.drawStroke(ictx, it);
       }
+      ictx.restore();
     });
   }
-  function releaseCanvas(rec) { if (rec.canvas) { rec.canvas.width = rec.canvas.height = 0; rec.canvas.remove(); rec.canvas = null; rec.res = 0; } }
-  function renderInk(rec, hide) {
-    if (!rec.canvas) return;
-    const ctx = rec.canvas.getContext('2d');
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, rec.canvas.width, rec.canvas.height);
-    ctx.setTransform(rec.res, 0, 0, rec.res, 0, 0);
-    for (const it of rec.page.items) if (it.t === 'stroke' && !(hide && hide.has(it.id))) R.drawStroke(ctx, it);
+  // add one stroke to the screen without redrawing everything
+  function inkStroke(i, st) {
+    pe[i].cacheDirty = true;
+    if (!ictx) return;
+    pageTf(ictx, i);
+    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st); ictx.restore();
   }
+  function pageCache(rec) {
+    if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cache.width = PW * CACHE_RES; rec.cache.height = PH * CACHE_RES; rec.cacheDirty = true; }
+    if (rec.cacheDirty) {
+      const c = rec.cache.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, rec.cache.width, rec.cache.height);
+      c.setTransform(CACHE_RES, 0, 0, CACHE_RES, 0, 0);
+      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it);
+      rec.cacheDirty = false;
+    }
+    return rec.cache;
+  }
+  function releaseCanvas(rec) { if (rec.cache) { rec.cache.width = rec.cache.height = 0; rec.cache = null; } }
+  function renderInk(rec) { if (!rec) return; rec.cacheDirty = true; requestInk('sharp'); }
   function renderDom(rec) {
     const seen = new Set();
     for (const it of rec.page.items) {
@@ -354,7 +395,7 @@ const Editor = (() => {
       if (g.max === 1 && g.tapTool && g.base) {   // tap with a finger while "pencil only" mode is on
         const w = toW(g.lastC);
         if (tool === 'text') textTap(w);
-        else if (tool === 'lasso') clearSel();
+        else if (tool === 'lasso') { const pi = pageAtW(w.y); const hit = pi >= 0 && itemAt(pi, w.x, w.y - top(pi)); if (hit) setSel(pi, new Set([hit.id])); else clearSel(); }
         return;
       }
     }
@@ -366,7 +407,7 @@ const Editor = (() => {
         let vx = (b.x - a.x) / t * 16, vy = (b.y - a.y) / t * 16;
         const step = () => {
           vx *= 0.94; vy *= 0.94;
-          if (Math.abs(vx) + Math.abs(vy) < 0.4) { updateCanvases(false); return; }
+          if (Math.abs(vx) + Math.abs(vy) < 0.4) { updateCanvases(); return; }
           v.x -= vx / v.z; v.y -= vy / v.z; clampView(); applyView();
           inertia = requestAnimationFrame(step);
         };
@@ -374,7 +415,7 @@ const Editor = (() => {
         return;
       }
     }
-    updateCanvases(false);
+    updateCanvases();
   }
   function onWheel(e) {
     e.preventDefault();
@@ -415,27 +456,56 @@ const Editor = (() => {
     let p = pressure(e);
     const st = { t: 'stroke', id: uid(), tool: tool === 'hl' ? 'hl' : 'pen', kind: tool === 'hl' ? 'ball' : o.kind, c: o.c, w: o.w, pts: [r1(w.x), r1(w.y - ty), Math.round(p * 100) / 100] };
     live = { pi, s: st };
-    let holdT = 0, snapped = null, lastScr = null;
-    const arm = () => { clearTimeout(holdT); holdT = setTimeout(() => {
-      if (snapped || st.pts.length < 12) return;
-      const shp = recognize(st.pts);
-      if (shp) { snapped = shp; st.pts = shp.pts; st.sharp = true; drawOverlay(); }
-    }, 550); };
-    arm();
+    // Holding the pencil still turns the stroke into a clean shape:
+    //  - highlighter: always a straight line (level if it is almost horizontal)
+    //  - pen: a line, circle, rectangle or triangle when one is recognised
+    // If you keep writing after a pause, the stroke goes back to your own line,
+    // so a slow highlight or a short pause never cuts the stroke off.
+    const isHl = st.tool === 'hl';
+    let holdT = 0, snapped = null, still = null, raw = null;
+    const hlLine = (x0, y0, x1, y1) => {
+      if (Math.abs(y1 - y0) < Math.abs(x1 - x0) * 0.1) y1 = y0;   // almost level → perfectly level
+      return [x0, y0, 0.5, r1(x1), r1(y1), 0.5];
+    };
+    const arm = (s) => {
+      still = s; clearTimeout(holdT);
+      holdT = setTimeout(() => {
+        if (snapped || st.pts.length < 9) return;
+        const n = st.pts.length;
+        let shp = null;
+        if (isHl) shp = { type: 'line', pts: hlLine(st.pts[0], st.pts[1], st.pts[n - 3], st.pts[n - 2]) };
+        else shp = recognize(st.pts);
+        if (!shp) return;
+        raw = st.pts.slice(); shp.from = raw.length;
+        snapped = shp; st.pts = shp.pts; st.sharp = true; reqOverlay();
+      }, 600);
+    };
+    arm(null);
     reqOverlay();
     return {
       move(s, ev) {
         const wp = toW(s);
-        if (snapped) {   // after snapping, dragging resizes the shape
-          if (snapped.type === 'line') { st.pts = [snapped.pts[0], snapped.pts[1], 0.5, r1(wp.x), r1(wp.y - ty), 0.5]; reqOverlay(); }
-          return;
+        const x = wp.x, y = wp.y - ty;
+        if (snapped) {
+          if (snapped.type === 'line') {   // the end of a straight line follows the pencil
+            raw.push(r1(x), r1(y), Math.round(p * 100) / 100);
+            const x0 = snapped.pts[0], y0 = snapped.pts[1];
+            // ...unless the pencil clearly leaves that line (e.g. moves on to the next row)
+            let off = 0;
+            for (let i = snapped.from; i < raw.length; i += 3) off = Math.max(off, segDist(raw[i], raw[i + 1], x0, y0, x, y));
+            if (off > Math.max(st.w * 0.9, 14)) { st.pts = raw; st.sharp = false; snapped = null; raw = null; reqOverlay(); return; }
+            st.pts = isHl ? hlLine(x0, y0, x, y) : [x0, y0, 0.5, r1(x), r1(y), 0.5];
+            reqOverlay(); return;
+          }
+          if (Math.hypot(s.x - still.x, s.y - still.y) < 14) return;
+          // kept writing after the pause: undo the shape and continue the real stroke
+          st.pts = raw; st.sharp = false; snapped = null; raw = null;
         }
         const n = st.pts.length, lx = st.pts[n - 3], ly = st.pts[n - 2];
-        const x = wp.x, y = wp.y - ty;
         if (Math.hypot(x - lx, y - ly) * v.z < 1.2) return;
         p = p * 0.65 + pressure(ev) * 0.35;
         st.pts.push(r1(x), r1(y), Math.round(p * 100) / 100);
-        if (!lastScr || Math.hypot(s.x - lastScr.x, s.y - lastScr.y) > 4) { lastScr = s; arm(); }
+        if (!still || Math.hypot(s.x - still.x, s.y - still.y) > 2.5) arm(s);
         reqOverlay();
       },
       up() {
@@ -444,8 +514,7 @@ const Editor = (() => {
         const page = pages[pi];
         pushUndo(pi);
         page.items = [...page.items, st];
-        const rec = pe[pi];
-        if (rec.canvas) { const ctx = rec.canvas.getContext('2d'); ctx.setTransform(rec.res, 0, 0, rec.res, 0, 0); R.drawStroke(ctx, st); }
+        inkStroke(pi, st);
         markDirty(page); drawOverlay();
       },
       cancel() { clearTimeout(holdT); live = null; drawOverlay(); },
@@ -608,7 +677,12 @@ const Editor = (() => {
       move(s) { const wp = toW(s); lassoPts.pts.push([wp.x, wp.y - ty]); reqOverlay(); },
       up() {
         const poly = lassoPts.pts; lassoPts = null;
-        if (poly.length < 3) { drawOverlay(); return; }
+        let span = 0; poly.forEach(([x, y]) => { span = Math.max(span, Math.hypot(x - poly[0][0], y - poly[0][1])); });
+        if (poly.length < 3 || span * v.z < 10) {
+          const hit = itemAt(pi, poly[0][0], poly[0][1]);
+          if (hit) setSel(pi, new Set([hit.id])); else drawOverlay();
+          return;
+        }
         const ids = new Set();
         for (const it of pages[pi].items) {
           if (it.t === 'stroke') {
@@ -621,6 +695,17 @@ const Editor = (() => {
       },
       cancel() { lassoPts = null; },
     };
+  }
+  // topmost photo or text under a point (page coordinates)
+  function itemAt(pi, x, y, only) {
+    const list = pages[pi].items;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const it = list[i];
+      if (it.t === 'stroke' || (only && !only.has(it.id))) continue;
+      const b = itemBBox(it, pi);
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return it;
+    }
+    return null;
   }
   function inPoly(x, y, poly) {
     let c = false;
@@ -693,6 +778,10 @@ const Editor = (() => {
       up(s) {
         if (moved) { markDirty(page); cancelAnimationFrame(raf); raf = 0; refreshPage(pi); sel.bb = selBBox(); }
         else if (kind === 'move' && tool !== 'lasso') { clearSel(); return; }
+        else if (kind === 'move' && sel.ids.size > 1) {
+          const w = toW(s), hit = itemAt(pi, w.x, w.y - top(pi), sel.ids);
+          if (hit) { setSel(pi, new Set([hit.id])); return; }
+        }
         showSelMenu(); drawOverlay();
       },
       cancel() { page.items = orig; refreshPage(pi); showSelMenu(); },
@@ -705,6 +794,7 @@ const Editor = (() => {
     const canColor = items.some((it) => it.t !== 'img');
     const btn = (icon, text, fn) => { const b = UI.h(`<button>${ICON(icon)}<span>${text}</span></button>`); b.onclick = fn; m.appendChild(b); };
     if (canColor) btn('palette', 'Kolor', (e) => colorMenu(e.currentTarget));
+    if (items.length === 1 && items[0].t === 'img') { const pi = sel.pi, it = items[0]; btn('crop', 'Przytnij', () => cropImage(pi, it)); }
     btn('copy', 'Duplikuj', duplicateSel);
     btn('trash', 'Usuń', deleteSel);
     m.hidden = false;
@@ -719,7 +809,7 @@ const Editor = (() => {
     m.style.left = clamp(sx - mw / 2, 8, W - mw - 8) + 'px'; m.style.top = clamp(y, 8, vp.clientHeight - mh - 8) + 'px';
   }
   function colorMenu(anchor) {
-    const cols = [...PEN_COLORS, ...HL_COLORS.slice(0, 3), '#ffffff'];
+    const cols = [...new Set([...PEN_COLORS, ...O.myInk, ...HL_COLORS.slice(0, 3), ...O.myHl, '#ffffff'])];
     UI.menu(anchor, cols.map((c) => ({ text: c === '#ffffff' ? 'biały' : ' ', icon: null, on: () => recolor(c), _c: c })), { align: 'left' });
     // replace the plain rows with colour dots
     const menu = document.querySelector('.menu');
@@ -796,31 +886,122 @@ const Editor = (() => {
     renderDom(pe[pi]); markDirty(page);
   }
 
-  // ---------- image ----------
-  async function insertImage(file) {
-    const done = UI.busy('Wstawiam obraz…');
-    try {
-      const url = URL.createObjectURL(file);
-      const im = await R.loadImg(url);
-      URL.revokeObjectURL(url);
-      if (!im) throw new Error('img');
-      const max = 1600, k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
-      const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
-      const ctx = cv.getContext('2d');
-      const png = file.type === 'image/png';
-      if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); }
-      ctx.drawImage(im, 0, 0, cv.width, cv.height);
-      const src = cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85);
-      const pi = currentPage(), ty = top(pi);
-      const w = Math.min(600, cv.width), h = w * cv.height / cv.width;
-      const cy = clamp(v.y + vp.clientHeight / v.z / 2 - ty, h / 2 + 20, PH - h / 2 - 20);
-      const it = { t: 'img', id: uid(), x: r1((PW - w) / 2), y: r1(cy - h / 2), w, h: r1(h), src };
-      pushUndo(pi); pages[pi].items = [...pages[pi].items, it];
-      renderDom(pe[pi]); markDirty(pages[pi]);
-      done();
-      setTool('lasso'); setSel(pi, new Set([it.id]));
-      UI.toast('Przeciągnij obraz, aby go przesunąć; róg — zmiana rozmiaru');
-    } catch (e) { done(); UI.toast('Nie udało się wczytać obrazu'); }
+  // ---------- images ----------
+  // Shrinks a photo to at most 1600 px and stores it as a data URL.
+  async function encodeImage(im, png, sx = 0, sy = 0, sw = im.naturalWidth, sh = im.naturalHeight) {
+    const k = Math.min(1, 1600 / Math.max(sw, sh));
+    const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(sw * k)); cv.height = Math.max(1, Math.round(sh * k));
+    const ctx = cv.getContext('2d');
+    if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); }
+    ctx.drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    return { src: cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85), w: cv.width, h: cv.height };
+  }
+  async function loadImageFile(file) {
+    const url = URL.createObjectURL(file);
+    const im = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+    URL.revokeObjectURL(url);
+    if (!im) throw new Error('img');
+    return encodeImage(im, file.type === 'image/png');
+  }
+  async function insertImages(files) {
+    commitText(); clearSel();
+    const done = UI.busy(files.length > 1 ? `Wstawiam zdjęcia (${files.length})…` : 'Wstawiam obraz…');
+    const imgs = [];
+    for (const f of files) { try { imgs.push(await loadImageFile(f)); } catch (e) { /* skip unreadable file */ } }
+    done();
+    if (!imgs.length) { UI.toast('Nie udało się wczytać obrazu'); return; }
+    const pi = currentPage(), ty = top(pi), n = imgs.length, items = [];
+    if (n === 1) {
+      const im = imgs[0];
+      let w = Math.min(600, im.w), h = w * im.h / im.w;
+      if (h > PH - 120) { h = PH - 120; w = h * im.w / im.h; }
+      const cy = clamp(v.y + vp.clientHeight / v.z / 2 - ty, h / 2 + 40, PH - h / 2 - 40);
+      items.push({ t: 'img', id: uid(), x: r1((PW - w) / 2), y: r1(cy - h / 2), w: r1(w), h: r1(h), src: im.src });
+    } else {
+      // grid of photos that fits on the current page
+      const cols = n <= 4 ? 2 : 3, gap = 24, M = 60;
+      const rows = [];
+      for (let i = 0; i < n; i += cols) rows.push(imgs.slice(i, i + cols));
+      const cell = (PW - 2 * M - gap * (cols - 1)) / cols;
+      const rowH = rows.map((r) => Math.max(...r.map((im) => Math.min(cell * im.h / im.w, cell * 1.6))));
+      const total = rowH.reduce((a, b) => a + b, 0) + gap * (rows.length - 1);
+      const k = Math.min(1, (PH - 2 * M) / total);
+      const top0 = total * k < PH - 2 * M - 200 ? clamp(v.y - ty + 60 / v.z, M, PH - M - total * k) : M;
+      let y = top0;
+      rows.forEach((r, ri) => {
+        const rw = r.length * cell * k + (r.length - 1) * gap;
+        let x = (PW - rw) / 2;
+        r.forEach((im) => {
+          let w = cell * k, h = w * im.h / im.w;
+          if (h > rowH[ri] * k) { h = rowH[ri] * k; w = h * im.w / im.h; }
+          items.push({ t: 'img', id: uid(), x: r1(x + (cell * k - w) / 2), y: r1(y + (rowH[ri] * k - h) / 2), w: r1(w), h: r1(h), src: im.src });
+          x += cell * k + gap;
+        });
+        y += rowH[ri] * k + gap;
+      });
+    }
+    pushUndo(pi); pages[pi].items = [...pages[pi].items, ...items];
+    renderDom(pe[pi]); markDirty(pages[pi]);
+    setTool('lasso'); setSel(pi, new Set(items.map((it) => it.id)));
+    UI.toast(n === 1 ? 'Przeciągnij, aby przesunąć. Kółko w rogu zmienia rozmiar, „Przytnij” obcina zdjęcie.' : `Wstawiono ${UI.plural(n, 'zdjęcie', 'zdjęcia', 'zdjęć')}. Stuknij jedno zdjęcie, aby je przyciąć.`, 3600);
+  }
+
+  async function cropImage(pi, it) {
+    const im = await R.loadImg(it.src);
+    if (!im) return;
+    const body = UI.h(`<div class="crop-wrap"><div class="crop-stage"><img alt=""><div class="crop-box">
+      <i class="h-t"></i><i class="h-b"></i><i class="h-l"></i><i class="h-r"></i><i class="h-tl"></i><i class="h-tr"></i><i class="h-bl"></i><i class="h-br"></i></div></div>
+      <p class="muted crop-tip">Przeciągnij rogi lub krawędzie ramki. Ramkę można też przesuwać.</p></div>`);
+    const stage = body.querySelector('.crop-stage'), img = body.querySelector('img'), box = body.querySelector('.crop-box');
+    img.src = it.src;
+    let r = null, W = 0, H = 0;
+    const draw = () => { box.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`; };
+    const setup = () => {
+      const maxW = body.clientWidth, maxH = innerHeight * 0.58;
+      if (!maxW) return requestAnimationFrame(setup);
+      const k = Math.min(maxW / im.naturalWidth, maxH / im.naturalHeight);   // also enlarges small pictures
+      img.style.width = Math.round(im.naturalWidth * k) + 'px'; img.style.height = Math.round(im.naturalHeight * k) + 'px';
+      W = img.clientWidth; H = img.clientHeight; r = { x: 0, y: 0, w: W, h: H }; draw();
+    };
+    let drag = null;
+    stage.addEventListener('pointerdown', (e) => {
+      if (!r) return;
+      e.preventDefault(); stage.setPointerCapture(e.pointerId);
+      const cls = e.target.className || '';
+      const mode = cls.startsWith && cls.startsWith('h-') ? cls.slice(2) : (e.target === box ? 'move' : null);
+      if (!mode) return;
+      drag = { mode, x: e.clientX, y: e.clientY, r0: { ...r } };
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y, o = drag.r0, MIN = 30;
+      let { x, y, w, h } = o;
+      if (drag.mode === 'move') { x = clamp(o.x + dx, 0, W - o.w); y = clamp(o.y + dy, 0, H - o.h); }
+      else {
+        if (drag.mode.includes('l')) { x = clamp(o.x + dx, 0, o.x + o.w - MIN); w = o.x + o.w - x; }
+        if (drag.mode.includes('r')) { w = clamp(o.w + dx, MIN, W - o.x); }
+        if (drag.mode.includes('t')) { y = clamp(o.y + dy, 0, o.y + o.h - MIN); h = o.y + o.h - y; }
+        if (drag.mode.includes('b')) { h = clamp(o.h + dy, MIN, H - o.y); }
+      }
+      r = { x, y, w, h }; draw();
+    });
+    const end = () => { drag = null; };
+    stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+    const res = await UI.modal({ title: 'Przytnij zdjęcie', body, wide: true, onOpen: () => requestAnimationFrame(setup),
+      buttons: [{ text: 'Anuluj', value: null }, { text: 'Przytnij', primary: true, value: () => (r ? { ...r } : null) }] });
+    if (!res || !W) return;
+    if (res.w >= W - 1 && res.h >= H - 1) return;   // nothing was cut
+    const kx = im.naturalWidth / W, ky = im.naturalHeight / H;
+    const enc = await encodeImage(im, it.src.startsWith('data:image/png'), res.x * kx, res.y * ky, res.w * kx, res.h * ky);
+    const page = pages[pi];
+    const cur = page.items.find((x) => x.id === it.id);
+    if (!cur) return;
+    const nu = { ...cur, src: enc.src, x: r1(cur.x + res.x / W * cur.w), y: r1(cur.y + res.y / H * cur.h), w: r1(res.w / W * cur.w), h: r1(res.h / H * cur.h) };
+    pushUndo(pi);
+    page.items = page.items.map((x) => (x === cur ? nu : x));
+    renderDom(pe[pi]); markDirty(page);
+    setSel(pi, new Set([nu.id]));
+    UI.toast('Przycięto zdjęcie', 1400);
   }
 
   // ---------- laser pointer ----------
@@ -911,12 +1092,49 @@ const Editor = (() => {
     const box = $('toolOpts'); box.innerHTML = '';
     const sep = () => box.appendChild(UI.h('<span class="opt-sep"></span>'));
     const colors = (o, list) => {
-      list.forEach((c) => { const b = UI.h(`<button class="col ${o.c === c ? 'on' : ''}" style="--c:${c}" aria-label="Kolor"></button>`); b.onclick = () => { o.c = c; saveOpts(); setTool(tool); }; box.appendChild(b); });
-      const isCustom = !list.includes(o.c);
-      const cb = UI.h(`<label class="col custom ${isCustom ? 'on' : ''}" style="--c:${isCustom ? o.c : o.custom}" aria-label="Inny kolor"><input type="color" value="${isCustom ? o.c : o.custom}"></label>`);
-      const inp = cb.querySelector('input');
-      inp.oninput = inp.onchange = () => { o.c = inp.value; o.custom = inp.value; saveOpts(); cb.style.setProperty('--c', inp.value); cb.classList.add('on'); box.querySelectorAll('.col:not(.custom)').forEach((x) => x.classList.remove('on')); setToolMarks(); };
-      box.appendChild(cb);
+      const mine = o === O.hl ? O.myHl : O.myInk;
+      const mark = () => { box.querySelectorAll('.col').forEach((x) => x.classList.toggle('on', x.dataset.c === o.c)); setToolMarks(); };
+      const pick = (c) => { o.c = c; saveOpts(); mark(); };
+      const swatch = (c, own) => {
+        const b = UI.h(`<button class="col ${own ? 'mine' : ''}" data-c="${c}" style="--c:${c}" aria-label="Kolor"></button>`);
+        b.onclick = () => {
+          if (own && o.c === c) {   // tapping your selected colour again offers to remove it
+            UI.menu(b, [{ icon: 'trash', text: 'Usuń ten kolor', danger: true, on: () => {
+              mine.splice(mine.indexOf(c), 1);
+              if (o.c === c) o.c = list[0];
+              saveOpts(); renderOpts();
+            } }], { align: 'left' });
+            return;
+          }
+          pick(c);
+        };
+        return b;
+      };
+      list.forEach((c) => box.appendChild(swatch(c, false)));
+      mine.forEach((c) => box.appendChild(swatch(c, true)));
+      // "+" opens the colour spectrum; the colour you choose is added to the palette
+      const add = UI.h(`<label class="col custom add" aria-label="Dodaj własny kolor"><span>${ICON('plus')}</span><input type="color" value="${o.c}"></label>`);
+      const inp = add.querySelector('input');
+      let added = null;   // a colour added during this visit of the picker (changes replace it)
+      add.addEventListener('click', () => { added = null; inp.value = /^#[0-9a-f]{6}$/i.test(o.c) ? o.c : '#000000'; });
+      inp.addEventListener('input', () => { o.c = inp.value; mark(); });
+      inp.addEventListener('change', () => {
+        const c = inp.value.toLowerCase();
+        if (list.includes(c)) { pick(c); return; }
+        if (added && mine.includes(added)) {
+          const el = box.querySelector(`.col.mine[data-c="${added}"]`);
+          mine.splice(mine.indexOf(added), 1, c);
+          if (el) el.replaceWith(swatch(c, true));
+        } else if (!mine.includes(c)) {
+          mine.push(c);
+          if (mine.length > MAX_MY) { const old = mine.shift(); const el = box.querySelector(`.col.mine[data-c="${old}"]`); if (el) el.remove(); }
+          add.before(swatch(c, true));
+        }
+        added = c;
+        pick(c);
+      });
+      box.appendChild(add);
+      mark();
     };
     const sizes = (o, key, list, scale) => {
       list.forEach((s, i) => { const b = UI.h(`<button class="sz ${o[key] === s ? 'on' : ''}" style="--d:${[5, 9, 14][i]}px" aria-label="Rozmiar"></button>`); b.onclick = () => { o[key] = s; saveOpts(); renderOpts(); }; box.appendChild(b); });
@@ -944,7 +1162,7 @@ const Editor = (() => {
       sep(); colors(O.text, PEN_COLORS);
       box.appendChild(UI.h('<span class="opt-hint">Stuknij stronę, aby pisać</span>'));
     } else if (tool === 'lasso') {
-      box.appendChild(UI.h('<span class="opt-hint">Obrysuj pismo, tekst lub obraz, aby je zaznaczyć, przesunąć lub zmienić rozmiar</span>'));
+      box.appendChild(UI.h('<span class="opt-hint">Obrysuj pismo albo stuknij zdjęcie lub tekst, aby je zaznaczyć</span>'));
     } else if (tool === 'laser') {
       box.appendChild(UI.h('<span class="opt-hint">Wskaźnik znika po chwili — dobry do pokazywania</span>'));
     }
@@ -963,7 +1181,7 @@ const Editor = (() => {
   }
 
   // ======================= pages =======================
-  function scrollToPage(i) { v.y = top(i) - 16 / v.z; clampView(); applyView(); updateCanvases(false); }
+  function scrollToPage(i) { v.y = top(i) - 16 / v.z; clampView(); applyView(); updateCanvases(); }
   function addPage(after, paper) {
     commitText(); clearSel();
     pushPagesUndo();

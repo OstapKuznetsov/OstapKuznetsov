@@ -16,7 +16,16 @@
 
   // ask the browser not to clear our data
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // When a new version has been downloaded, restart into it — but never in the middle of writing.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      if (document.getElementById('editor').hidden) location.reload();
+      else App.reloadOnClose = true;
+    });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   document.getElementById('fileBackup').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) Library.importBackup(f); };
   // iOS: block pinch-zooming the whole page
   document.addEventListener('gesturestart', (e) => e.preventDefault());
