@@ -2,7 +2,12 @@
 const PW = 1000, PH = 1414;
 const Paper = (() => {
   const LINE = 42, TOP = 126, MARGIN = 104, CELL = 25, DOT = 32;
-  const C = { line: '#cddbe9', margin: '#f2b3b8', grid: '#dbe3ec', dot: '#b9c1cb' };
+  const LIGHT = { bg: '#fff', line: '#cddbe9', margin: '#f2b3b8', grid: '#dbe3ec', dot: '#b9c1cb' };
+  const DARK = { bg: '#1e1f23', line: '#566074', margin: '#8a4a52', grid: '#525b6d', dot: '#727b8c' };
+  // a paper id is a type, optionally followed by "-dark" (black page)
+  const isDark = (id) => /-dark$/.test(id || '');
+  const base = (id) => (id || 'lined').replace(/-dark$/, '');
+  const withDark = (id, dark) => base(id) + (dark ? '-dark' : '');
   const types = [
     { id: 'lined', name: 'Linie' },
     { id: 'grid', name: 'Kratka' },
@@ -10,11 +15,11 @@ const Paper = (() => {
     { id: 'blank', name: 'Czysta kartka' },
   ];
   // k < 1 draws a small preview: spacing shrinks but lines stay visible
-  function css(el, type, k = 1) {
-    const s = el.style;
+  function css(el, id, k = 1) {
+    const s = el.style, C = isDark(id) ? DARK : LIGHT, type = base(id);
     const LINE = 42 * k, TOP = 126 * k, MARGIN = 104 * k, CELL = 25 * k, DOT = 32 * k, PW = 1000 * k, PH = 1414 * k;
     const lw = Math.max(1, 1.5 * k), gw = Math.max(1, 1.3 * k), dr = Math.max(1, 1.7 * k);
-    s.backgroundColor = '#fff';
+    s.backgroundColor = C.bg;
     s.backgroundImage = ''; s.backgroundSize = ''; s.backgroundPosition = ''; s.backgroundRepeat = '';
     if (type === 'lined') {
       s.backgroundImage = `linear-gradient(to right, transparent ${MARGIN - 1}px, ${C.margin} ${MARGIN - 1}px, ${C.margin} ${MARGIN - 1 + lw}px, transparent ${MARGIN - 1 + lw}px),` +
@@ -34,8 +39,9 @@ const Paper = (() => {
   }
   // The same paper drawn on a canvas (for PDF, PNG and thumbnails).
   // px: size of one device pixel in page units (keeps lines at least one pixel wide)
-  function draw(ctx, type, px = 0) {
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
+  function draw(ctx, id, px = 0) {
+    const C = isDark(id) ? DARK : LIGHT, type = base(id);
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, PW, PH);
     if (type === 'lined') {
       const lw = Math.max(1.5, px);
       ctx.fillStyle = C.line;
@@ -54,5 +60,7 @@ const Paper = (() => {
       ctx.fill();
     }
   }
-  return { types, css, draw, name: (id) => (types.find((t) => t.id === id) || types[0]).name };
+  // all choices for the "new notebook" picker: every type on white and on black paper
+  const all = [...types, ...types.map((t) => ({ id: t.id + '-dark', name: t.name + ' (czarna)' }))];
+  return { types, all, css, draw, isDark, base, withDark, name: (id) => (all.find((t) => t.id === id) || types[0]).name };
 })();

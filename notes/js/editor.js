@@ -13,6 +13,7 @@ const Editor = (() => {
   // ---------- tool settings (remembered between sessions) ----------
   const DEF = {
     pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b' },
+    smooth: 2,   // hand-writing smoothing: 0 off, 1 medium, 2 strong
     hl: { c: '#ffd43b', w: 24, custom: '#ff8fb1' },
     eraser: { mode: 'part', size: 14 },
     shape: { type: 'line', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b' },
@@ -198,6 +199,7 @@ const Editor = (() => {
       // paper is drawn at screen resolution too, so its lines stay crisp when zoomed out
       pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z));
       pageTf(ictx, i);
+      const dk = Paper.isDark(rec.page.paper);
       if (fast) { ictx.drawImage(pageCache(rec), 0, 0, PW, PH); return; }
       ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip();
       const py0 = y0 - t, py1 = y1 - t;
@@ -205,7 +207,7 @@ const Editor = (() => {
         if (it.t !== 'stroke') continue;
         const b = R.strokeBBox(it);
         if (b.x > x1 || b.x + b.w < x0 || b.y > py1 || b.y + b.h < py0) continue;
-        R.drawStroke(ictx, it, mw);
+        R.drawStroke(ictx, it, mw, dk);
       }
       ictx.restore();
     });
@@ -215,8 +217,9 @@ const Editor = (() => {
     pe[i].cacheDirty = true;
     if (!ictx) return;
     pageTf(ictx, i);
-    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st, minW()); ictx.restore();
+    ictx.save(); ictx.beginPath(); ictx.rect(0, 0, PW, PH); ictx.clip(); R.drawStroke(ictx, st, minW(), isDarkPage(i)); ictx.restore();
   }
+  const isDarkPage = (i) => !!pages[i] && Paper.isDark(pages[i].paper);
   // a cached picture of the page used while moving; its resolution follows the zoom
   // (a picture much bigger than the screen would turn grainy when shrunk)
   function pageCache(rec) {
@@ -227,7 +230,8 @@ const Editor = (() => {
       const c = rec.cache.getContext('2d'), k = rec.cacheRes;
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, rec.cache.width, rec.cache.height);
       c.setTransform(k, 0, 0, k, 0, 0);
-      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it, 1 / k);
+      const dk = Paper.isDark(rec.page.paper);
+      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it, 1 / k, dk);
       rec.cacheDirty = false;
     }
     return rec.cache;
@@ -246,7 +250,7 @@ const Editor = (() => {
         el.style.cssText = `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px`;
       } else {
         if (el.textContent !== it.text) el.textContent = it.text;
-        el.style.cssText = `left:${it.x}px;top:${it.y}px;width:${it.w}px;font-size:${it.size}px;color:${it.c};${editing && editing.it.id === it.id ? 'visibility:hidden' : ''}`;
+        el.style.cssText = `left:${it.x}px;top:${it.y}px;width:${it.w}px;font-size:${it.size}px;color:${R.inkColor(it.c, Paper.isDark(rec.page.paper))};${editing && editing.it.id === it.id ? 'visibility:hidden' : ''}`;
       }
     }
     for (const [id, el] of rec.nodes) if (!seen.has(id)) { el.remove(); rec.nodes.delete(id); }
@@ -524,6 +528,7 @@ const Editor = (() => {
       up() {
         clearTimeout(holdT);
         live = null;
+        if (!st.sharp) st.pts = smoothPts(st.pts);
         const page = pages[pi];
         pushUndo(pi);
         page.items = [...page.items, st];
@@ -532,6 +537,39 @@ const Editor = (() => {
       },
       cancel() { clearTimeout(holdT); live = null; drawOverlay(); },
     };
+  }
+
+  // Smoothing: the line is resampled to even steps and then gently averaged
+  // with its neighbours, which irons out the small shakes of the hand and of
+  // the pencil sensor while keeping the shape of the letters. Pressure is
+  // averaged too, so the fountain pen's width changes softly.
+  const SMOOTH_PASSES = [0, 6, 14];
+  function smoothPts(f, level = O.smooth) {
+    const passes = SMOOTH_PASSES[level] || 0, n = f.length / 3;
+    if (!passes || n < 4) return f;
+    const step = 1.1, X = [f[0]], Y = [f[1]], P = [f[2]];
+    let carry = 0;
+    for (let i = 1; i < n; i++) {
+      const ax = f[i * 3 - 3], ay = f[i * 3 - 2], ap = f[i * 3 - 1], bx = f[i * 3], by = f[i * 3 + 1], bp = f[i * 3 + 2];
+      const d = Math.hypot(bx - ax, by - ay);
+      let t = step - carry;
+      while (t <= d) { const k = t / d; X.push(ax + (bx - ax) * k); Y.push(ay + (by - ay) * k); P.push(ap + (bp - ap) * k); t += step; }
+      carry = d - (t - step);
+    }
+    const lx = f[n * 3 - 3], ly = f[n * 3 - 2];
+    if (Math.hypot(lx - X[X.length - 1], ly - Y[Y.length - 1]) > 0.05) { X.push(lx); Y.push(ly); P.push(f[n * 3 - 1]); }
+    const m = X.length;
+    if (m < 4) return f;
+    // short strokes (dots, commas, i-dots) get fewer passes so they keep their shape
+    const k = Math.min(passes, Math.floor(m / 3));
+    const tx = new Float64Array(m), tyy = new Float64Array(m), tp = new Float64Array(m);
+    for (let r = 0; r < k; r++) {
+      for (let i = 1; i < m - 1; i++) { tx[i] = (X[i - 1] + 2 * X[i] + X[i + 1]) / 4; tyy[i] = (Y[i - 1] + 2 * Y[i] + Y[i + 1]) / 4; tp[i] = (P[i - 1] + 2 * P[i] + P[i + 1]) / 4; }
+      for (let i = 1; i < m - 1; i++) { X[i] = tx[i]; Y[i] = tyy[i]; P[i] = tp[i]; }
+    }
+    const out = [];
+    for (let i = 0; i < m; i++) out.push(r1(X[i]), r1(Y[i]), Math.round(P[i] * 100) / 100);
+    return out;
   }
 
   // shape recognition when the pen is held still at the end of a stroke
@@ -874,9 +912,9 @@ const Editor = (() => {
     }
     const rec = pe[pi];
     const ta = document.createElement('textarea');
-    ta.className = 'txt-edit';
+    ta.className = 'txt-edit' + (isDarkPage(pi) ? ' dark' : '');
     ta.setAttribute('autocapitalize', 'sentences');
-    ta.style.cssText = `left:${it.x}px;top:${it.y}px;width:${it.w}px;font-size:${it.size}px;color:${it.c};min-height:${it.size * R.LH}px`;
+    ta.style.cssText = `left:${it.x}px;top:${it.y}px;width:${it.w}px;font-size:${it.size}px;color:${R.inkColor(it.c, isDarkPage(pi))};min-height:${it.size * R.LH}px`;
     ta.value = it.text;
     const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
     ta.addEventListener('input', fit);
@@ -1066,8 +1104,8 @@ const Editor = (() => {
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, ov.width, ov.height);
     if (!nb) return;
-    if (live) { worldTf(live.pi); R.drawStroke(octx, live.s, minW()); }
-    if (shapeLive && shapeLive.s.pts.length) { worldTf(shapeLive.pi); R.drawStroke(octx, shapeLive.s, minW()); }
+    if (live) { worldTf(live.pi); R.drawStroke(octx, live.s.sharp ? live.s : { ...live.s, pts: smoothPts(live.s.pts) }, minW(), isDarkPage(live.pi)); }
+    if (shapeLive && shapeLive.s.pts.length) { worldTf(shapeLive.pi); R.drawStroke(octx, shapeLive.s, minW(), isDarkPage(shapeLive.pi)); }
     if (lassoPts) {
       worldTf(lassoPts.pi);
       octx.beginPath(); lassoPts.pts.forEach(([x, y], i) => (i ? octx.lineTo(x, y) : octx.moveTo(x, y)));
@@ -1183,9 +1221,15 @@ const Editor = (() => {
       opts.forEach(([val, label, icon]) => { const b = UI.h(`<button class="${cur === val ? 'on' : ''}" title="${label}">${icon ? ICON(icon) : ''}${icon ? '' : label}</button>`); b.onclick = () => fn(val); s.appendChild(b); });
       box.appendChild(s);
     };
+    const SMOOTH_NAMES = ['Wyłączone', 'Średnie', 'Mocne'];
+    const smoothBtn = () => {
+      const b = UI.h(`<button class="opt-btn plain">Wygładzanie: ${SMOOTH_NAMES[O.smooth] || SMOOTH_NAMES[0]}</button>`);
+      b.onclick = () => UI.menu(b, [{ label: 'Wygładzanie pisma' }, ...SMOOTH_NAMES.map((t, i) => ({ text: t, check: O.smooth === i, on: () => { O.smooth = i; saveOpts(); renderOpts(); } }))], { align: 'left' });
+      box.appendChild(b);
+    };
     if (tool === 'pen') {
       seg([['fountain', 'Pióro'], ['ball', 'Długopis']], O.pen.kind, (k) => { O.pen.kind = k; saveOpts(); renderOpts(); });
-      sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES);
+      sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn();
     } else if (tool === 'hl') {
       colors(O.hl); sep(); sizes(O.hl, 'w', HL_SIZES);
     } else if (tool === 'eraser') {
@@ -1289,7 +1333,9 @@ const Editor = (() => {
     }
   }
   function paperItems(i) {
-    return [{ label: 'Papier tej strony' }, ...Paper.types.map((t) => ({ text: t.name, check: pages[i].paper === t.id, on: () => setPaper(i, t.id) })),
+    const cur = pages[i].paper, dark = Paper.isDark(cur);
+    return [{ label: 'Papier tej strony' }, ...Paper.types.map((t) => ({ text: t.name, check: Paper.base(cur) === t.id, on: () => setPaper(i, Paper.withDark(t.id, dark)) })),
+      { icon: 'moon', text: 'Czarna kartka', check: dark, on: () => setPaper(i, Paper.withDark(cur, !dark)) },
       { icon: 'file', text: 'Ustaw dla wszystkich stron', on: () => setPaper(i, pages[i].paper, true) }];
   }
   function pageMenu(anchor, i) {
