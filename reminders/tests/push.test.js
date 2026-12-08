@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { urlBase64ToUint8Array, buildSyncBody, getSettings, scheduleSync, flushSync } from '../js/push.js';
+import { urlBase64ToUint8Array, buildSyncBody, getSettings, scheduleSync, flushSync, ensureSubscribed } from '../js/push.js';
+import { DEFAULT_WORKER_URL } from '../js/config.js';
 
 const fake = () => { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; };
 
@@ -26,7 +27,7 @@ test('getSettings returns the same deviceId on repeated calls', () => {
   const a = getSettings(s), b = getSettings(s);
   assert.equal(a.deviceId, b.deviceId);
   assert.match(a.deviceId, /^[A-Za-z0-9-]{16,64}$/);
-  assert.equal(a.workerUrl, null);
+  assert.equal(a.workerUrl, DEFAULT_WORKER_URL);
 });
 
 function stubBrowser(posts) {
@@ -51,5 +52,40 @@ test('flushSync sends the pending sync immediately and the debounce does not sen
 test('flushSync does nothing when no sync is pending', async () => {
   const posts = []; stubBrowser(posts);
   await flushSync(LIST);
+  assert.equal(posts.length, 0);
+});
+
+test('getSettings falls back to the built-in Worker address and honours a saved one', () => {
+  const s = fake();
+  assert.equal(getSettings(s).workerUrl, 'https://reminders.ostapkuznetsov.workers.dev');
+  s.setItem('reminders.push.v1', JSON.stringify({ deviceId: 'dev-1234567890abcdef', workerUrl: 'https://other.example' }));
+  assert.equal(getSettings(s).workerUrl, 'https://other.example');
+});
+
+test('ensureSubscribed silently subscribes and syncs when permission is already granted', async () => {
+  const posts = [], subscribed = [];
+  stubBrowser(posts);
+  globalThis.PushManager = class {};
+  globalThis.window = globalThis;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: { ready: Promise.resolve({ pushManager: {
+    getSubscription: async () => null,
+    subscribe: async (o) => { subscribed.push(o); return { toJSON: () => ({ endpoint: 'https://e' }) }; },
+  } }) } } });
+  globalThis.fetch = async (u, o) => {
+    if (String(u).endsWith('/vapid')) return { ok: true, json: async () => ({ publicKey: 'AQAB' }) };
+    posts.push({ u, body: JSON.parse(o.body) }); return { ok: true };
+  };
+  await ensureSubscribed(LIST);
+  assert.equal(subscribed.length, 1);
+  assert.equal(subscribed[0].userVisibleOnly, true);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.sub.endpoint, 'https://e');
+});
+
+test('ensureSubscribed does nothing when permission is not granted', async () => {
+  const posts = []; stubBrowser(posts);
+  globalThis.Notification = { permission: 'default' };
+  globalThis.PushManager = class {};
+  await ensureSubscribed(LIST);
   assert.equal(posts.length, 0);
 });

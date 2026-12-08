@@ -1,8 +1,8 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
-import { createDoubleTap } from './gestures.js';
-import { enable, scheduleSync, flushSync, getSettings } from './push.js';
-import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
+import { createDoubleTap, classifySwipe } from './gestures.js';
+import { enable, scheduleSync, flushSync, getSettings, ensureSubscribed } from './push.js';
+import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, removeDone, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
 const ORDER = ['overdue', 'today', 'tomorrow', 'later', 'nodate', 'done'];
@@ -39,6 +39,13 @@ export function render() {
     const h = document.createElement('h2');
     h.textContent = TITLES[k];
     sec.append(h);
+    if (k === 'done') {
+      const clear = document.createElement('button');
+      clear.className = 'clear';
+      clear.dataset.action = 'clear-done';
+      clear.textContent = 'Очистить';
+      h.append(clear);
+    }
     for (const r of g[k]) sec.append(itemEl(r, k));
     $list.append(sec);
   }
@@ -78,7 +85,7 @@ export function commit(list) {
 
 // ---- лист заметки ----
 const $ = (id) => document.getElementById(id);
-let editingId = null, lastDeleted = null, toastTimer = null;
+let editingId = null, lastDeleted = [], toastTimer = null, suppressClick = false;
 
 function setDateLabel() {
   $('fDateLabel').textContent = $('fDate').value ? '📅 ' + fmtDate($('fDate').value) : '📅 Без даты';
@@ -113,7 +120,7 @@ function showToast(text) {
   $('toastText').textContent = text;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; lastDeleted = null; }, 5000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; lastDeleted = []; }, 5000);
 }
 
 $('btnAdd').addEventListener('click', () => openSheet());
@@ -140,23 +147,71 @@ $('form').addEventListener('submit', (e) => {
   }
   closeSheet();
 });
-$('btnDelete').addEventListener('click', () => {
-  lastDeleted = state.list.find((x) => x.id === editingId);
-  commit(removeReminder(state.list, editingId));
-  closeSheet();
+function deleteReminder(id) {
+  const r = state.list.find((x) => x.id === id);
+  if (!r) return;
+  lastDeleted = [r];
+  commit(removeReminder(state.list, id));
   showToast('Удалено');
-});
+}
+$('btnDelete').addEventListener('click', () => { const id = editingId; closeSheet(); deleteReminder(id); });
 $('btnUndo').addEventListener('click', () => {
-  if (lastDeleted) commit(insertReminder(state.list, lastDeleted));
-  lastDeleted = null;
+  for (const r of lastDeleted) state.list = insertReminder(state.list, r);
+  if (lastDeleted.length) commit(state.list);
+  lastDeleted = [];
   $('toast').hidden = true;
 });
 $list.addEventListener('click', (e) => {
+  if (suppressClick) return;
+  if (e.target.closest('[data-action="clear-done"]')) {
+    const r = removeDone(state.list);
+    if (!r.removed.length) return;
+    lastDeleted = r.removed;
+    commit(r.list);
+    showToast(`Удалено выполненных: ${r.removed.length}`);
+    return;
+  }
   const item = e.target.closest('.item');
   if (!item) return;
   if (e.target.closest('.check')) commit(toggleDone(state.list, item.dataset.id));
   else if (e.target.closest('.body')) openSheet(item.dataset.id);
 });
+
+// ---- свайп по заметке: влево удалить, вправо выполнено/не выполнено ----
+let drag = null;
+function resetDrag() {
+  if (!drag) return;
+  drag.el.style.transform = '';
+  drag.el.classList.remove('swl', 'swr');
+  drag = null;
+}
+$list.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.item');
+  if (!el || e.button > 0) return;
+  drag = { el, id: el.dataset.id, x: e.clientX, y: e.clientY, active: false };
+});
+$list.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.active && Math.abs(dx) > 12 && Math.abs(dx) > 2 * Math.abs(dy)) {
+    drag.active = true;
+    try { drag.el.setPointerCapture(e.pointerId); } catch { /* не критично */ }
+  }
+  if (!drag.active) return;
+  drag.el.style.transform = `translateX(${dx}px)`;
+  drag.el.classList.toggle('swl', dx < -80);
+  drag.el.classList.toggle('swr', dx > 80);
+});
+$list.addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const { id, x, y, active } = drag;
+  const dir = classifySwipe({ x, y }, { x: e.clientX, y: e.clientY });
+  resetDrag();
+  if (active) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 400); }
+  if (dir === 'left') deleteReminder(id);
+  else if (dir === 'right') commit(toggleDone(state.list, id));
+});
+$list.addEventListener('pointercancel', resetDrag);
 
 // ---- голос: заполняет только текст, дату не трогает ----
 const HINTS = {
@@ -222,6 +277,6 @@ document.addEventListener('click', (e) => {
 });
 
 render();
-scheduleSync(state.list);
+ensureSubscribed(state.list).then(() => scheduleSync(state.list));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
