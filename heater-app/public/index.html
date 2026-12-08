@@ -27,6 +27,7 @@
 <main id="app" hidden>
   <p id="error" class="error" role="alert"></p>
 
+  <div id="tab-control">
   <section id="status" class="hero">
     <p id="state" class="state">&nbsp;</p>
     <p class="now"><span id="current">–</span><span class="muted">сейчас</span></p>
@@ -82,6 +83,41 @@
       </div>
     </form>
   </section>
+  </div>
+
+  <div id="tab-energy" hidden>
+    <section class="hero">
+      <p class="state muted-state">Час нагрева стоит</p>
+      <p class="now"><span id="e-hour">–</span></p>
+    </section>
+    <section class="card">
+      <h2>Сегодня</h2>
+      <p class="sum" id="e-today-cost">–</p>
+      <p class="muted" id="e-today-kwh"></p>
+    </section>
+    <section class="card">
+      <h2>Этот месяц</h2>
+      <p class="sum" id="e-month-cost">–</p>
+      <p class="muted" id="e-month-kwh"></p>
+    </section>
+    <section class="card">
+      <h2>Последние 7 дней</h2>
+      <ul id="e-days"></ul>
+    </section>
+    <section class="card">
+      <h2>Тариф</h2>
+      <div class="row">
+        <input id="e-tariff" type="text" inputmode="decimal" placeholder="zł за 1 кВт·ч" aria-label="Тариф, злотых за кВт·ч">
+        <button id="e-tariff-save" type="button" class="primary">Сохранить</button>
+      </div>
+      <p class="muted note" id="e-note"></p>
+    </section>
+  </div>
+
+  <nav id="tabs">
+    <button id="tab-btn-control" type="button" aria-pressed="true">Управление</button>
+    <button id="tab-btn-energy" type="button" aria-pressed="false">Расход</button>
+  </nav>
 </main>
 <script src="app.js"></script>
 </body>
