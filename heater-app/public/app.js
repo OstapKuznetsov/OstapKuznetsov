@@ -6,6 +6,8 @@
   // Display order Monday first; values 0=Sunday..6=Saturday.
   var DAYS = [[1, "Пн"], [2, "Вт"], [3, "Ср"], [4, "Чт"], [5, "Пт"], [6, "Сб"], [0, "Вс"]];
   var $ = function (id) { return document.getElementById(id); };
+  // iOS Safari: no pinch/double-tap zoom.
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
 
   var state = { on: false, temp: 0, online: true };
   var entries = [];
@@ -61,7 +63,7 @@
     });
   }
 
-  function fmt(n) { return (Math.round(n * 2) / 2).toFixed(1).replace(".", ",") + "°"; }
+  function fmt(n) { var r = Math.round(n * 2) / 2; return (r % 1 === 0 ? String(r) : r.toFixed(1).replace(".", ",")) + "°"; }
 
   function renderCronIssue() {
     var c = state.cronIssue, el = $("cron-issue");
@@ -100,12 +102,13 @@
   }
 
   $("power").addEventListener("click", function () {
-    var next = !state.on;
+    // Optimistic: flip the button at once, roll back if the panel did not take the command.
+    var prev = state.on, next = !prev;
+    state.on = next;
+    renderState();
     guard(api("POST", "/api/power", { on: next }).then(function () {
-      state.on = next;
       setError("");
-      renderState();
-    }));
+    }, function (e) { state.on = prev; renderState(); throw e; }));
   });
 
   function bumpTemp(d) {
@@ -121,7 +124,7 @@
         setError("");
         renderState();
       }, function (e) { pendingTemp = null; renderState(); throw e; }));
-    }, 600);
+    }, 250);
   }
   $("temp-down").addEventListener("click", function () { bumpTemp(-STEP); });
   $("temp-up").addEventListener("click", function () { bumpTemp(STEP); });
