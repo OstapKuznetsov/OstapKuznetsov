@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/index";
 import { TuyaError } from "../src/tuya";
 import type { Entry } from "../src/schedule";
@@ -17,7 +17,7 @@ function makeKV() {
   };
 }
 
-function setup(opts: { now?: number; failSend?: boolean; status?: () => Promise<{ code: string; value: unknown }[]> } = {}) {
+function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSend?: boolean; status?: () => Promise<{ code: string; value: unknown }[]> } = {}) {
   const kv = makeKV();
   const sent: { code: string; value: unknown }[][] = [];
   const state = { now: opts.now ?? T0, failSend: opts.failSend ?? false };
@@ -29,6 +29,7 @@ function setup(opts: { now?: number; failSend?: boolean; status?: () => Promise<
     ]),
     sendCommands: async (c: { code: string; value: unknown }[]) => {
       sent.push(c);
+      await opts.onSend?.();
       if (state.failSend) throw new TuyaError(1, "boom");
     },
   };
@@ -146,6 +147,67 @@ describe("schedule and timer api", () => {
 });
 
 describe("cron", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  it("never replays a stale on after off was applied", async () => {
+    const { req, app, sent, state } = setup({ failSend: true });
+    const on = entry({ id: "on", time: "07:00", action: { on: true } });
+    const off = entry({ id: "off", time: "07:02", action: { on: false } });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([on, off]) });
+    await app.scheduled(); // 07:00 fails
+    state.now = T0 + 6 * 60000; // device back; on@07:00 is outside the window
+    state.failSend = false;
+    await app.scheduled();
+    state.now = T0 + 7 * 60000;
+    await app.scheduled();
+    expect(sent.at(-1)).toEqual([{ code: "switch", value: false }]);
+    expect(sent.slice(1)).toEqual([[{ code: "switch", value: false }]]);
+  });
+  it("retries older entries before newer ones, so the last command is off", async () => {
+    const { req, app, sent, state } = setup({ failSend: true });
+    const on = entry({ id: "on", time: "07:00", action: { on: true } });
+    const off = entry({ id: "off", time: "07:02", action: { on: false } });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([on, off]) });
+    await app.scheduled();
+    state.now = T0 + 1 * 60000;
+    await app.scheduled(); // still failing
+    state.failSend = false;
+    state.now = T0 + 3 * 60000;
+    await app.scheduled();
+    state.now = T0 + 4 * 60000;
+    await app.scheduled();
+    const vals = sent.slice(2).map((c) => c[0].value);
+    expect(vals).toEqual([true, false]);
+  });
+  it("a failure stops newer minutes in the same tick", async () => {
+    const { req, app, sent, state } = setup({ failSend: true });
+    const on = entry({ id: "on", time: "07:00", action: { on: true } });
+    const off = entry({ id: "off", time: "07:02", action: { on: false } });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([on, off]) });
+    state.now = T0 + 3 * 60000;
+    await app.scheduled();
+    expect(sent).toHaveLength(1);
+  });
+  it("does not clear a timer replaced while the old one fires", async () => {
+    let swap: (() => void) | undefined;
+    const { req, app, state, kv } = setup({ onSend: () => swap?.() });
+    await req("/api/timer", { method: "PUT", body: JSON.stringify({ minutes: 1, on: false }) });
+    state.now = T0 + 2 * 60000;
+    const fresh = { at: T0 + 99 * 60000, action: { on: true } };
+    swap = () => void kv.m.set("timer", JSON.stringify(fresh));
+    await app.scheduled();
+    expect(JSON.parse(kv.m.get("timer")!)).toEqual(fresh);
+  });
+  it("logs failed cron sends", async () => {
+    const { req, app } = setup({ failSend: true });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    await app.scheduled();
+    expect(console.error).toHaveBeenCalled();
+  });
   it("applies due entry once; second run in same minute does nothing", async () => {
     const { req, app, sent } = setup();
     await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });

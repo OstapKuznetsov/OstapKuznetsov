@@ -152,29 +152,34 @@ export function createApp(deps: Deps) {
     for (const id of Object.keys(lastRun)) if (!ids.has(id)) delete lastRun[id];
 
     const minuteStart = nowMs - (nowMs % MINUTE);
-    const stalled = new Set<string>();
+    let failed = false;
     for (let i = CATCH_UP_MINUTES - 1; i >= 0; i--) {
       const ts = i === 0 ? nowMs : minuteStart - i * MINUTE;
       const { actions, timerFired } = dueActions(ts, env.TZ, entries, i === 0 ? timer : null, lastRun);
       for (const a of actions) {
-        if (stalled.has(a.id)) continue;
         const cmds: { code: string; value: unknown }[] = [{ code: env.DP_SWITCH, value: a.on }];
         if (a.temp !== undefined) cmds.push({ code: env.DP_TEMP_SET, value: a.temp });
         try {
           await client.sendCommands(cmds);
-        } catch {
-          stalled.add(a.id);
-          continue;
+        } catch (e) {
+          // Device unreachable: stop here so newer minutes never overtake an unapplied older one.
+          console.error(`cron: command for entry ${a.id} failed`, e);
+          failed = true;
+          break;
         }
         lastRun[a.id] = localKey(ts, env.TZ);
       }
+      if (failed) break;
       if (timerFired && timer) {
         try {
           await client.sendCommands([{ code: env.DP_SWITCH, value: timer.action.on }]);
-          await store.putTimer(null);
+          // Re-read so a timer set during this run is not cleared.
+          const cur = await store.getTimer();
+          if (cur && cur.at === timer.at) await store.putTimer(null);
           timer = null;
-        } catch {
-          // keep the timer; retried on the next tick
+        } catch (e) {
+          console.error("cron: timer command failed", e);
+          failed = true;
         }
       }
     }
