@@ -1,6 +1,9 @@
+import type { EnergyData } from "./energy";
 import type { Entry, Timer } from "./schedule";
 
 export type CronIssue = { at: number; entryId: string; time: string; on: boolean; temp?: number; message: string };
+
+export type EnergyBlob = { days: EnergyData; last: string };
 
 export interface KVLike {
   get(key: string): Promise<string | null>;
@@ -46,5 +49,19 @@ export class Store {
   async putCronIssue(issue: CronIssue | null): Promise<void> {
     if (issue === null) await this.kv.delete("cronIssue");
     else await this.kv.put("cronIssue", JSON.stringify(issue));
+  }
+  async getEnergy(): Promise<EnergyBlob> {
+    const e = await readJson<Partial<EnergyBlob> | null>(this.kv, "energy", null);
+    return { days: e?.days && typeof e.days === "object" ? e.days : {}, last: typeof e?.last === "string" ? e.last : "" };
+  }
+  putEnergy(e: EnergyBlob): Promise<void> {
+    return this.kv.put("energy", JSON.stringify(e));
+  }
+  async getTariff(): Promise<number | null> {
+    const s = await readJson<{ tariff?: unknown } | null>(this.kv, "energySettings", null);
+    return typeof s?.tariff === "number" && Number.isFinite(s.tariff) ? s.tariff : null;
+  }
+  putTariff(tariff: number | null): Promise<void> {
+    return this.kv.put("energySettings", JSON.stringify({ tariff }));
   }
 }

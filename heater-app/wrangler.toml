@@ -20,3 +20,5 @@ TZ = "Europe/Warsaw"
 TEMP_SCALE = "1"
 TEMP_MIN = "10"
 TEMP_MAX = "45"
+# Rated power in watts, used for the electricity cost estimate (heating time x watts).
+PANEL_WATTS = "600"
