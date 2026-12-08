@@ -1,0 +1,41 @@
+import type { Entry, Timer } from "./schedule";
+
+export interface KVLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+async function readJson<T>(kv: KVLike, key: string, fallback: T): Promise<T> {
+  const raw = await kv.get(key);
+  if (raw === null) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export class Store {
+  constructor(private kv: KVLike) {}
+
+  getEntries(): Promise<Entry[]> {
+    return readJson<Entry[]>(this.kv, "entries", []);
+  }
+  putEntries(entries: Entry[]): Promise<void> {
+    return this.kv.put("entries", JSON.stringify(entries));
+  }
+  getTimer(): Promise<Timer> {
+    return readJson<Timer>(this.kv, "timer", null);
+  }
+  async putTimer(timer: Timer): Promise<void> {
+    if (timer === null) await this.kv.delete("timer");
+    else await this.kv.put("timer", JSON.stringify(timer));
+  }
+  getLastRun(): Promise<Record<string, string>> {
+    return readJson<Record<string, string>>(this.kv, "lastRun", {});
+  }
+  putLastRun(lastRun: Record<string, string>): Promise<void> {
+    return this.kv.put("lastRun", JSON.stringify(lastRun));
+  }
+}
