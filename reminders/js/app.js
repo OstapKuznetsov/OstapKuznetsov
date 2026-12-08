@@ -1,6 +1,7 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
 import { createDoubleTap, classifySwipe } from './gestures.js';
+import { keyboardInset } from './viewport.js';
 import { enable, scheduleSync, flushSync, getSettings, ensureSubscribed } from './push.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, removeDone, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
@@ -95,7 +96,8 @@ function setTimeLabel() {
   $('fTime').disabled = !has;
   $('timeBtn').classList.toggle('off', !has);
   if (!has) $('fTime').value = '';
-  $('fTimeLabel').textContent = !has ? '🕘 Время (после выбора дня)' : $('fTime').value ? '🕘 ' + $('fTime').value : '🕘 09:00 по умолчанию';
+  $('fTimeLabel').textContent = !has ? '🕘 Время' : $('fTime').value ? '🕘 ' + $('fTime').value : '🕘 09:00';
+  $('fTimeLabel').style.opacity = has && !$('fTime').value ? '.55' : '';
   $('btnClearTime').hidden = !$('fTime').value;
 }
 function syncSave() { $('btnSave').disabled = !$('fText').value.trim(); }
@@ -275,6 +277,16 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.item, button, .sheet, input, textarea, label, .toast')) return;
   onTap({ t: e.timeStamp, x: e.clientX, y: e.clientY });
 });
+
+// Окно поднимается над экранной клавиатурой (iOS меняет только visualViewport)
+const vv = window.visualViewport;
+function fitSheets() {
+  const root = document.documentElement.style;
+  root.setProperty('--kb', (vv ? keyboardInset(window.innerHeight, vv.height, vv.offsetTop) : 0) + 'px');
+  root.setProperty('--vvh', (vv ? vv.height : window.innerHeight) + 'px');
+}
+if (vv) { vv.addEventListener('resize', fitSheets); vv.addEventListener('scroll', fitSheets); }
+fitSheets();
 
 render();
 ensureSubscribed(state.list).then(() => scheduleSync(state.list));
