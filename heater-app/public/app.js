@@ -6,6 +6,8 @@
   // Display order Monday first; values 0=Sunday..6=Saturday.
   var DAYS = [[1, "Пн"], [2, "Вт"], [3, "Ср"], [4, "Чт"], [5, "Пт"], [6, "Сб"], [0, "Вс"]];
   var $ = function (id) { return document.getElementById(id); };
+  // iOS Safari: no pinch/double-tap zoom.
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
 
   var state = { on: false, temp: 0, online: true };
   var entries = [];
@@ -61,7 +63,7 @@
     });
   }
 
-  function fmt(n) { return (Math.round(n * 2) / 2).toFixed(1).replace(".", ",") + "°"; }
+  function fmt(n) { var r = Math.round(n * 2) / 2; return (r % 1 === 0 ? String(r) : r.toFixed(1).replace(".", ",")) + "°"; }
 
   function renderCronIssue() {
     var c = state.cronIssue, el = $("cron-issue");
@@ -100,12 +102,13 @@
   }
 
   $("power").addEventListener("click", function () {
-    var next = !state.on;
+    // Optimistic: flip the button at once, roll back if the panel did not take the command.
+    var prev = state.on, next = !prev;
+    state.on = next;
+    renderState();
     guard(api("POST", "/api/power", { on: next }).then(function () {
-      state.on = next;
       setError("");
-      renderState();
-    }));
+    }, function (e) { state.on = prev; renderState(); throw e; }));
   });
 
   function bumpTemp(d) {
@@ -121,7 +124,7 @@
         setError("");
         renderState();
       }, function (e) { pendingTemp = null; renderState(); throw e; }));
-    }, 600);
+    }, 250);
   }
   $("temp-down").addEventListener("click", function () { bumpTemp(-STEP); });
   $("temp-up").addEventListener("click", function () { bumpTemp(STEP); });
@@ -282,6 +285,62 @@
     });
   });
 
+
+  // Tabs and electricity cost estimate
+  var tab = "control";
+  var tariffDirty = false;
+  function showTab(t) {
+    tab = t;
+    $("tab-control").hidden = t !== "control";
+    $("tab-energy").hidden = t !== "energy";
+    $("tab-btn-control").setAttribute("aria-pressed", String(t === "control"));
+    $("tab-btn-energy").setAttribute("aria-pressed", String(t === "energy"));
+    window.scrollTo(0, 0);
+    if (t === "energy") loadEnergy();
+  }
+  $("tab-btn-control").addEventListener("click", function () { showTab("control"); });
+  $("tab-btn-energy").addEventListener("click", function () { showTab("energy"); });
+
+  function zl(n) { return n === null || n === undefined ? "–" : n.toFixed(2).replace(".", ",") + " zł"; }
+  function kwhText(n) { return n.toFixed(2).replace(".", ",") + " кВт·ч"; }
+  function durText(min) { var h = Math.floor(min / 60), m = min % 60; return (h ? h + " ч " : "") + m + " мин"; }
+  function dayLabel(iso) { return iso.slice(8, 10) + "." + iso.slice(5, 7); }
+
+  function renderEnergy(e) {
+    $("e-hour").textContent = e.perHour === null ? "укажите тариф" : zl(e.perHour);
+    $("e-today-cost").textContent = e.tariff === null ? kwhText(e.today.kwh) : zl(e.today.cost);
+    $("e-today-kwh").textContent = (e.tariff === null ? "" : kwhText(e.today.kwh) + " · ") + "нагрев " + durText(e.today.minutes);
+    $("e-month-cost").textContent = e.tariff === null ? kwhText(e.month.kwh) : zl(e.month.cost);
+    $("e-month-kwh").textContent = (e.tariff === null ? "" : kwhText(e.month.kwh) + " · ") + "нагрев " + durText(e.month.minutes);
+    var ul = $("e-days");
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    e.days.forEach(function (d) {
+      var li = document.createElement("li");
+      var l = document.createElement("span"); l.className = "d"; l.textContent = dayLabel(d.date);
+      var r = document.createElement("span");
+      var c = document.createElement("span"); c.className = "c"; c.textContent = e.tariff === null ? kwhText(d.kwh) : zl(d.cost);
+      r.appendChild(c);
+      if (e.tariff !== null) { var k = document.createElement("span"); k.className = "k"; k.textContent = kwhText(d.kwh); r.appendChild(k); }
+      li.appendChild(l); li.appendChild(r); ul.appendChild(li);
+    });
+    if (!tariffDirty) $("e-tariff").value = e.tariff === null ? "" : String(e.tariff).replace(".", ",");
+    $("e-note").textContent = "Оценка: время нагрева × " + e.watts + " Вт. Панель сама не считает энергию, замер раз в 5 минут.";
+  }
+
+  function loadEnergy() {
+    return guard(api("GET", "/api/energy").then(function (e) { setError(""); renderEnergy(e); }));
+  }
+
+  $("e-tariff").addEventListener("input", function () { tariffDirty = true; });
+  $("e-tariff-save").addEventListener("click", function () {
+    var v = $("e-tariff").value.trim().replace(",", ".");
+    var t = v === "" ? null : Number(v);
+    if (t !== null && !(t >= 0 && t <= 1000)) { setError("Тариф: число от 0 до 1000"); return; }
+    guard(api("PUT", "/api/energy/tariff", { tariff: t }).then(function () {
+      tariffDirty = false; setError(""); return loadEnergy();
+    }));
+  });
+
   // Login
   $("login-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -299,7 +358,7 @@
 
   buildDays();
   start();
-  setInterval(function () { if ($("app").hidden) return; if (pendingTemp === null) loadState(); loadTimer(); if (!scheduleLoaded) loadSchedule(); }, 15000);
+  setInterval(function () { if ($("app").hidden) return; if (pendingTemp === null) loadState(); loadTimer(); if (!scheduleLoaded) loadSchedule(); if (tab === "energy") loadEnergy(); }, 15000);
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && !$("app").hidden) { loadState(); loadTimer(); loadSchedule(); }
   });

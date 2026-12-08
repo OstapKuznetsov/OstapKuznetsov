@@ -4,7 +4,7 @@ import { TuyaError } from "../src/tuya";
 import type { Entry } from "../src/schedule";
 
 const PW = "secret";
-const baseEnv: { APP_PASSWORD: string; DP_SWITCH: string; DP_TEMP_SET: string; TZ: string; TEMP_SCALE?: string; TEMP_MIN?: string; TEMP_MAX?: string } = { APP_PASSWORD: PW, DP_SWITCH: "switch", DP_TEMP_SET: "temp_set", TZ: "UTC" };
+const baseEnv: { APP_PASSWORD: string; DP_SWITCH: string; DP_TEMP_SET: string; TZ: string; TEMP_SCALE?: string; TEMP_MIN?: string; TEMP_MAX?: string; PANEL_WATTS?: string } = { APP_PASSWORD: PW, DP_SWITCH: "switch", DP_TEMP_SET: "temp_set", TZ: "UTC" };
 type Dev = { online: boolean; status: { code: string; value: unknown }[] };
 const T0 = Date.UTC(2026, 0, 5, 7, 0, 0); // Monday 07:00 UTC
 
@@ -439,5 +439,98 @@ describe("client reuse", () => {
     await worker.fetch(mk(), e);
     vi.unstubAllGlobals();
     expect(tokenCalls).toBe(1);
+  });
+});
+
+describe("energy", () => {
+  const dev = (state: string | null, online = true) => async (): Promise<Dev> => ({
+    online,
+    status: state === null ? [] : [{ code: "work_state", value: state }],
+  });
+  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+  const energy = async (req: ReturnType<typeof setup>["req"]) => (await req("/api/energy")).json() as Promise<any>;
+
+  it("401 without auth", async () => {
+    const { req } = setup();
+    expect((await req("/api/energy", {}, false)).status).toBe(401);
+    expect((await req("/api/energy/tariff", { method: "PUT", body: "{}" }, false)).status).toBe(401);
+  });
+
+  it("empty data: zeros, no tariff, default 600 W; PANEL_WATTS overrides", async () => {
+    const a = await energy(setup().req);
+    expect(a).toMatchObject({ watts: 600, tariff: null, perHour: null });
+    expect(a.today.minutes).toBe(0);
+    expect(a.days).toHaveLength(7);
+    expect((await energy(setup({ envExtra: { PANEL_WATTS: "1000" } }).req)).watts).toBe(1000);
+    expect((await energy(setup({ envExtra: { PANEL_WATTS: "abc" } }).req)).watts).toBe(600);
+  });
+
+  it("tariff: store, return per-hour cost, validate, clear", async () => {
+    const { req } = setup();
+    const put = (body: unknown) => req("/api/energy/tariff", { method: "PUT", body: typeof body === "string" ? body : JSON.stringify(body) });
+    expect((await put({ tariff: 1.2 })).status).toBe(200);
+    const a = await energy(req);
+    expect(a.tariff).toBe(1.2);
+    expect(a.perHour).toBeCloseTo(0.72, 5);
+    for (const bad of [{ tariff: "abc" }, { tariff: -1 }, { tariff: 5000 }, '{"tariff":1e999}', {}]) {
+      expect((await put(bad)).status).toBe(400);
+    }
+    expect((await energy(req)).tariff).toBe(1.2);
+    expect((await put({ tariff: null })).status).toBe(200);
+    expect((await energy(req)).tariff).toBeNull();
+  });
+
+  it("cron counts a heating sample as 5 minutes, once per 5-minute slot", async () => {
+    let calls = 0;
+    const { app, req, state } = setup({ device: async () => { calls++; return dev("heating")(); } });
+    await app.scheduled();
+    expect((await energy(req)).today.minutes).toBe(5);
+    state.now += 60_000; // same slot (07:01)
+    await app.scheduled();
+    expect((await energy(req)).today.minutes).toBe(5);
+    expect(calls).toBe(1);
+    state.now += 4 * 60_000; // next slot (07:05)
+    await app.scheduled();
+    expect((await energy(req)).today.minutes).toBe(10);
+    expect((await energy(req)).today.kwh).toBeCloseTo((10 / 60) * 0.6, 5);
+  });
+
+  it("standby and offline are not counted, but the slot is still marked as sampled", async () => {
+    let calls = 0;
+    for (const d of [dev("standby"), dev("heating", false), dev(null)]) {
+      calls = 0;
+      const { app, req, state } = setup({ device: async () => { calls++; return d(); } });
+      await app.scheduled();
+      state.now += 60_000;
+      await app.scheduled();
+      expect((await energy(req)).today.minutes).toBe(0);
+      expect(calls).toBe(1);
+    }
+  });
+
+  it("a Tuya error does not mark the slot: the next minute retries and counts", async () => {
+    let fail = true;
+    const { app, req, state } = setup({ device: async () => { if (fail) throw new TuyaError(1, "down"); return dev("heating")(); } });
+    await app.scheduled();
+    expect((await energy(req)).today.minutes).toBe(0);
+    fail = false;
+    state.now += 60_000;
+    await app.scheduled();
+    expect((await energy(req)).today.minutes).toBe(5);
+  });
+
+  it("a failing sample never blocks scheduled commands", async () => {
+    const { app, req, sent } = setup({ device: async () => { throw new Error("network"); } });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    await app.scheduled();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("books minutes into the local hour of the sample", async () => {
+    const { app, kv } = setup({ device: dev("heating") });
+    await app.scheduled();
+    const stored = JSON.parse(kv.m.get("energy")!);
+    expect(stored.days["2026-01-05"][7]).toBe(5);
   });
 });

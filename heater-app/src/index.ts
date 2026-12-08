@@ -1,4 +1,5 @@
 import { isAuthorized } from "./auth";
+import { addHeatingSample, localDateHour, pruneOld, summarize, SAMPLE_MINUTES } from "./energy";
 import { dueActions, localParts, validateEntry, type Entry, type Timer } from "./schedule";
 import { Store, type CronIssue, type KVLike } from "./store";
 import { TuyaClient } from "./tuya";
@@ -15,6 +16,7 @@ export interface Env {
   TEMP_SCALE?: string;
   TEMP_MIN?: string;
   TEMP_MAX?: string;
+  PANEL_WATTS?: string;
 }
 
 export interface TuyaClientLike {
@@ -36,6 +38,7 @@ export interface Deps {
     TEMP_SCALE?: string;
     TEMP_MIN?: string;
     TEMP_MAX?: string;
+    PANEL_WATTS?: string;
   };
 }
 
@@ -47,6 +50,10 @@ function numVar(v: string | undefined, fallback: number, positive = false): numb
 const MINUTE = 60_000;
 const CATCH_UP_MINUTES = 5;
 const CURRENT_TEMP_CODE = "temp_current";
+const WORK_STATE_CODE = "work_state";
+const HEATING = "heating";
+const ENERGY_KEEP_DAYS = 120;
+const MAX_TARIFF = 1000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -72,6 +79,7 @@ export function createApp(deps: Deps) {
   // The API speaks degrees; the panel speaks degrees * TEMP_SCALE (1 or 10).
   const scale = numVar(env.TEMP_SCALE, 1, true);
   const RANGE = { min: numVar(env.TEMP_MIN, 5), max: numVar(env.TEMP_MAX, 35) };
+  const watts = numVar(env.PANEL_WATTS, 600, true);
   const toDevice = (deg: number) => Math.round(deg * scale);
   const fromDevice = (v: number) => Math.round((v / scale) * 2) / 2;
 
@@ -169,6 +177,18 @@ export function createApp(deps: Deps) {
       await store.putTimer(null);
       return json({ ok: true });
     }
+    if (path === "/api/energy" && m === "GET") {
+      const [e, tariff] = await Promise.all([store.getEnergy(), store.getTariff()]);
+      return json(summarize(e.days, now(), env.TZ, watts, tariff));
+    }
+    if (path === "/api/energy/tariff" && m === "PUT") {
+      const b = await readBody(request);
+      const t = b.tariff;
+      if (t !== null && (typeof t !== "number" || !Number.isFinite(t) || t < 0 || t > MAX_TARIFF))
+        return err(400, `tariff must be null or a number in 0..${MAX_TARIFF}`);
+      await store.putTariff(t);
+      return json({ tariff: t });
+    }
     return err(404, "not found");
   }
 
@@ -183,7 +203,7 @@ export function createApp(deps: Deps) {
     }
   }
 
-  async function scheduled(): Promise<void> {
+  async function runSchedule(): Promise<void> {
     const nowMs = now();
     const entries = await store.getEntries();
     let timer = await store.getTimer();
@@ -238,6 +258,33 @@ export function createApp(deps: Deps) {
     }
     if (JSON.stringify(lastRun) !== before) await store.putLastRun(lastRun);
     if (JSON.stringify(issue) !== issueBefore) await store.putCronIssue(issue);
+  }
+
+  // Once per 5-minute slot: ask Tuya whether the panel is heating and book 5 minutes if so.
+  // Independent of the schedule: any failure here is logged and never affects commands.
+  async function sampleEnergy(): Promise<void> {
+    try {
+      const nowMs = now();
+      const { date, hour } = localDateHour(nowMs, env.TZ);
+      const minute = Number(localParts(nowMs, env.TZ).time.slice(3, 5));
+      const slot = `${date} ${String(hour).padStart(2, "0")}:${String(minute - (minute % SAMPLE_MINUTES)).padStart(2, "0")}`;
+      const cur = await store.getEnergy();
+      if (cur.last === slot) return;
+      const dev = await client.getDevice(); // throws on a Tuya error: the slot stays unmarked and is retried next minute
+      const heating = dev.online && dev.status.find((s) => s.code === WORK_STATE_CODE)?.value === HEATING;
+      const days = heating ? addHeatingSample(cur.days, date, hour, SAMPLE_MINUTES) : cur.days;
+      await store.putEnergy({ days: pruneOld(days, nowMs, env.TZ, ENERGY_KEEP_DAYS), last: slot });
+    } catch (e) {
+      console.error("energy sample failed", e);
+    }
+  }
+
+  async function scheduled(): Promise<void> {
+    try {
+      await runSchedule();
+    } finally {
+      await sampleEnergy();
+    }
   }
 
   return { fetch, scheduled };
