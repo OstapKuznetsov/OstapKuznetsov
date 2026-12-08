@@ -82,6 +82,7 @@ function setDateLabel() {
 function syncSave() { $('btnSave').disabled = !$('fText').value.trim(); }
 
 export function openSheet(id = null) {
+  stopVoice();
   editingId = id;
   const r = id && state.list.find((x) => x.id === id);
   $('sheetTitle').textContent = r ? 'Правка' : 'Новая заметка';
@@ -93,7 +94,7 @@ export function openSheet(id = null) {
   $('sheet').hidden = false;
   $('fText').focus();
 }
-export function closeSheet() { $('sheet').hidden = true; editingId = null; }
+export function closeSheet() { stopVoice(); $('sheet').hidden = true; editingId = null; }
 
 function showToast(text) {
   $('toastText').textContent = text;
@@ -163,6 +164,10 @@ $('btnMic').addEventListener('click', () => {
 });
 $('btnClose').addEventListener('click', stopVoice);
 $('form').addEventListener('submit', stopVoice);
+
+// перерисовать, когда приложение снова открыли (например, после полуночи)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+window.addEventListener('focus', render);
 
 render();
 

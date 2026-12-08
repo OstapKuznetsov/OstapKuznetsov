@@ -25,3 +25,12 @@ test('save then load round-trips', () => {
   save(list, s);
   assert.deepEqual(load(s), list);
 });
+
+test('load drops non-object and text-less entries instead of crashing later', () => {
+  const good = { id: 'a', text: 'x', date: null, done: false, createdAt: 1 };
+  assert.deepEqual(load(fake(JSON.stringify([null, 1, 'z', { id: 'b' }, good]))), [good]);
+});
+
+test('load returns [] when reading storage itself throws', () => {
+  assert.deepEqual(load({ getItem() { throw new Error('SecurityError'); } }), []);
+});
