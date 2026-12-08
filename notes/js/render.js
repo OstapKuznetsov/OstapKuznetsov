@@ -94,10 +94,10 @@ const R = (() => {
     }
   }
 
-  // Fountain pen: a chain of round stamps joined by straight bands, all added to
-  // ONE path and filled once. The width follows the pressure. Unlike an
-  // offset outline this never folds over itself on tight curves (no dots or
-  // hooks in letters such as "a"), and it has no seams.
+  // Fountain pen: the whole stroke is ONE filled outline whose width follows the
+  // pressure (cheap to draw, edges stay smooth at every zoom). On very tight
+  // turns, where an offset outline would fold over itself and leave dots or
+  // holes, a round stamp is added at that spot to fill them.
   function fountainPath(ctx, s, minW) {
     const p = s.pts, P = [];
     for (let i = 0; i < p.length; i += 3) {
@@ -107,23 +107,35 @@ const R = (() => {
     }
     ctx.beginPath();
     if (P.length < 2) { const q = P[0] || [p[0], p[1], s.w / 2]; ctx.arc(q[0], q[1], q[2], 0, Math.PI * 2); return; }
-    // thin out points that are much closer together than the pen is wide
-    const Q = [P[0]];
-    for (let i = 1; i < P.length; i++) {
-      const l = Q[Q.length - 1], q = P[i];
-      if (i < P.length - 1 && Math.hypot(q[0] - l[0], q[1] - l[1]) < Math.max(0.5, Math.min(l[2], q[2]) * 0.3)) continue;
-      Q.push(q);
+    const n = P.length, L = [], Rt = [], ang = [], tight = [];
+    for (let i = 0; i < n; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+      let tx = b[0] - a[0], ty = b[1] - a[1]; const d = Math.hypot(tx, ty) || 1; tx /= d; ty /= d;
+      const nx = -ty, ny = tx, r = P[i][2];
+      L.push([P[i][0] + nx * r, P[i][1] + ny * r]); Rt.push([P[i][0] - nx * r, P[i][1] - ny * r]); ang.push(Math.atan2(ny, nx));
+      if (i > 0 && i < n - 1) {   // how sharply the path turns here compared with the pen's width
+        const ux = P[i][0] - a[0], uy = P[i][1] - a[1], vx = b[0] - P[i][0], vy = b[1] - P[i][1];
+        const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+        if (lu && lv) { const turn = Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)); if (turn > 0.05 && Math.min(lu, lv) / turn < r * 1.4) tight.push(i); }
+      }
     }
-    const TAU = Math.PI * 2;
-    ctx.moveTo(Q[0][0] + Q[0][2], Q[0][1]); ctx.arc(Q[0][0], Q[0][1], Q[0][2], 0, TAU);
-    for (let i = 1; i < Q.length; i++) {
-      const a = Q[i - 1], b = Q[i];
-      const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
-      const pts = [[a[0] + nx * a[2], a[1] + ny * a[2]], [b[0] + nx * b[2], b[1] + ny * b[2]], [b[0] - nx * b[2], b[1] - ny * b[2]], [a[0] - nx * a[2], a[1] - ny * a[2]]];
-      let area = 0; for (let k = 0; k < 4; k++) { const u = pts[k], v = pts[(k + 1) % 4]; area += u[0] * v[1] - v[0] * u[1]; }
-      if (area < 0) pts.reverse();   // same winding as the circles, so the union has no holes
-      ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]); ctx.lineTo(pts[3][0], pts[3][1]); ctx.closePath();
-      ctx.moveTo(b[0] + b[2], b[1]); ctx.arc(b[0], b[1], b[2], 0, TAU);
+    const side = (pts) => {
+      for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+      ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    };
+    ctx.moveTo(L[0][0], L[0][1]);
+    side(L);
+    ctx.arc(P[n - 1][0], P[n - 1][1], P[n - 1][2], ang[n - 1], ang[n - 1] - Math.PI, true);   // round end
+    side(Rt.slice().reverse());
+    ctx.arc(P[0][0], P[0][1], P[0][2], ang[0] + Math.PI, ang[0], true);                       // round start
+    ctx.closePath();
+    if (tight.length) {
+      // the stamps must wind the same way as the outline, or they would cut holes
+      let area = 0;
+      for (let i = 0; i < n; i++) { const a = L[i], b = L[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+      for (let i = n - 1; i >= 0; i--) { const a = Rt[i], b = Rt[(i + n - 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+      const ccw = area < 0;
+      for (const i of tight) { const q = P[i]; ctx.moveTo(q[0] + q[2], q[1]); ctx.arc(q[0], q[1], q[2], 0, Math.PI * 2, ccw); }
     }
   }
 
