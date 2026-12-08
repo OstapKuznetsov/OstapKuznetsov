@@ -123,6 +123,31 @@ const CORS = {
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 const devKey = (id) => `dev:${id}`;
+const IDX = 'idx';
+
+// Список устройств хранится одним ключом: KV.list на бесплатном тарифе ограничен 1000 в сутки, а cron идёт раз в минуту.
+async function readIndex(env) {
+  const raw = await env.KV.get(IDX);
+  if (raw) {
+    try { return JSON.parse(raw); } catch { /* пересоберём ниже */ }
+  }
+  const ids = [];
+  let cursor;
+  do {
+    const page = await env.KV.list({ prefix: 'dev:', cursor });
+    for (const { name } of page.keys) ids.push(name.slice(4));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  await env.KV.put(IDX, JSON.stringify(ids));
+  return ids;
+}
+
+async function updateIndex(env, id, present) {
+  const ids = await readIndex(env);
+  const has = ids.includes(id);
+  if (present === has) return;
+  await env.KV.put(IDX, JSON.stringify(present ? [...ids, id] : ids.filter((x) => x !== id)));
+}
 
 async function readJson(request) {
   try {
@@ -151,11 +176,12 @@ async function handleFetch(request, env) {
     const raw = await env.KV.get(devKey(v.deviceId));
     const next = JSON.stringify(mergeSync(JSON.parse(raw || 'null'), v));
     if (next !== raw) await env.KV.put(devKey(v.deviceId), next); // без лишних записей в KV
+    await updateIndex(env, v.deviceId, true);
     return json({ ok: true });
   }
   if (request.method === 'POST' && pathname === '/unsubscribe') {
     const b = await readJson(request);
-    if (b && typeof b.deviceId === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(b.deviceId)) await env.KV.delete(devKey(b.deviceId));
+    if (b && typeof b.deviceId === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(b.deviceId)) { await env.KV.delete(devKey(b.deviceId)); await updateIndex(env, b.deviceId, false); }
     return json({ ok: true });
   }
   return json({ error: 'not found' }, 404);
@@ -164,25 +190,21 @@ async function handleFetch(request, env) {
 async function handleScheduled(env) {
   const vapid = { publicKey: env.VAPID_PUBLIC, privateJwk: JSON.parse(env.VAPID_PRIVATE_JWK), subject: env.VAPID_SUBJECT };
   const now = Date.now();
-  let cursor;
-  do {
-    const page = await env.KV.list({ prefix: 'dev:', cursor });
-    for (const { name } of page.keys) {
-      try {
-        const device = JSON.parse((await env.KV.get(name)) || 'null');
-        if (!device || !device.sub) continue;
-        for (const due of selectDue(device, now)) {
-          const { status } = await sendPush(device.sub, { title: 'Напоминание', body: due.text, tag: due.id }, vapid);
-          if (status === 404 || status === 410) { await env.KV.delete(name); break; }
-          if (status >= 200 && status < 300) await markSent(env, name, due.key);
-          else console.error('push failed', status);
-        }
-      } catch {
-        /* сбой одного устройства не должен мешать остальным */
+  for (const id of await readIndex(env)) {
+    const name = devKey(id);
+    try {
+      const device = JSON.parse((await env.KV.get(name)) || 'null');
+      if (!device || !device.sub) continue;
+      for (const due of selectDue(device, now)) {
+        const { status } = await sendPush(device.sub, { title: 'Напоминание', body: due.text, tag: due.id }, vapid);
+        if (status === 404 || status === 410) { await env.KV.delete(name); await updateIndex(env, id, false); break; }
+        if (status >= 200 && status < 300) await markSent(env, name, due.key);
+        else console.error('push failed', status);
       }
+    } catch {
+      /* сбой одного устройства не должен мешать остальным */
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  }
 }
 
 export default {

@@ -1,4 +1,4 @@
-const CACHE = 'reminders-v2';
+const CACHE = 'reminders-v3';
 const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/store.js', './js/voice.js', './js/gestures.js', './js/push.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

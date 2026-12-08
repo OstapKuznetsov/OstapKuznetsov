@@ -14,3 +14,10 @@ export function createDoubleTap(onDouble, ms = 300, px = 30) {
     }
   };
 }
+
+// Свайп: достаточно длинное в основном горизонтальное движение.
+export function classifySwipe(start, end, minDist = 80) {
+  const dx = end.x - start.x, dy = end.y - start.y;
+  if (Math.abs(dx) < minDist || Math.abs(dx) < 2 * Math.abs(dy)) return null;
+  return dx < 0 ? 'left' : 'right';
+}

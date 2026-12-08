@@ -81,3 +81,7 @@ export const removeReminder = (list, id) => list.filter((r) => r.id !== id);
 
 export const insertReminder = (list, r) =>
   list.some((x) => x.id === r.id) ? list : [...list, r];
+
+export function removeDone(list) {
+  return { list: list.filter((r) => !r.done), removed: list.filter((r) => r.done) };
+}

@@ -123,8 +123,43 @@ test('oversized /sync body is rejected and nothing stored', async () => {
 
 test('identical repeated /sync does not write KV again', async () => {
   let puts = 0;
-  const put = env.KV.put; env.KV.put = async (k, v) => { puts++; return put(k, v); };
+  const put = env.KV.put; env.KV.put = async (k, v) => { if (k.startsWith('dev:')) puts++; return put(k, v); };
   const b = { deviceId: ID1, sub: null, reminders: [{ id: 'a', text: 't', fireAt: 1 }] };
   await post('/sync', b); await post('/sync', b);
   assert.equal(puts, 1);
+});
+
+const idx = () => JSON.parse(env.KV.m.get('idx') || 'null');
+
+test('POST /sync registers the device in the index; /unsubscribe removes it', async () => {
+  await post('/sync', { deviceId: ID1, sub: null, reminders: [] });
+  assert.deepEqual(idx(), [ID1]);
+  await post('/sync', { deviceId: ID1, sub: null, reminders: [] });
+  assert.deepEqual(idx(), [ID1]);
+  await post('/unsubscribe', { deviceId: ID1 });
+  assert.deepEqual(idx(), []);
+});
+
+test('scheduled with an index never calls KV.list and ignores unindexed devices', async () => {
+  env.KV.m.set('idx', JSON.stringify([ID1]));
+  env.KV.m.set('dev:' + ID1, JSON.stringify(await dueDevice(ID1, 'https://push.example/1')));
+  env.KV.m.set('dev:' + ID2, JSON.stringify(await dueDevice(ID2, 'https://push.example/2')));
+  env.KV.list = async () => { throw new Error('list must not be called'); };
+  await worker.scheduled({}, env);
+  assert.deepEqual(calls, ['https://push.example/1']);
+});
+
+test('scheduled without an index builds it once from existing devices (migration)', async () => {
+  env.KV.m.set('dev:' + ID1, JSON.stringify(await dueDevice(ID1, 'https://push.example/1')));
+  await worker.scheduled({}, env);
+  assert.deepEqual(idx(), [ID1]);
+  assert.equal(calls.length, 1);
+});
+
+test('a device whose endpoint answers 410 is removed from the index too', async () => {
+  statusFor = () => 410;
+  env.KV.m.set('idx', JSON.stringify([ID1]));
+  env.KV.m.set('dev:' + ID1, JSON.stringify(await dueDevice(ID1, 'https://push.example/gone')));
+  await worker.scheduled({}, env);
+  assert.deepEqual(idx(), []);
 });

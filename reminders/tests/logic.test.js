@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   todayStr, addDays, bucketOf, groupReminders, badgeCount,
   createReminder, updateReminder, toggleDone, removeReminder, insertReminder,
-  normalizeTime, fireAt, syncItems,
+  normalizeTime, fireAt, syncItems, removeDone,
 } from '../js/logic.js';
 
 const NOW = new Date(2026, 11, 8, 12, 0); // 8 дек 2026, локально
@@ -114,4 +114,12 @@ test('syncItems keeps a reminder that became due within the last 6h (so a sync c
   const now = new Date(2026, 11, 8, 10, 3).getTime();
   const list = [R('due', '2026-12-08', { time: '10:00' }), R('old', '2026-12-08', { time: '03:00' })];
   assert.deepEqual(syncItems(list, now).map((x) => x.id), ['old', 'due'].filter((id) => id === 'due'));
+});
+
+test('removeDone drops only done reminders and returns what was removed', () => {
+  const list = [R('a', null), R('b', null, { done: true }), R('c', '2026-12-09', { done: true })];
+  const r = removeDone(list);
+  assert.deepEqual(r.list.map((x) => x.id), ['a']);
+  assert.deepEqual(r.removed.map((x) => x.id), ['b', 'c']);
+  assert.equal(list.length, 3);
 });

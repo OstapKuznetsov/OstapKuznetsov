@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isDoubleTap, createDoubleTap } from '../js/gestures.js';
+import { isDoubleTap, createDoubleTap, classifySwipe } from '../js/gestures.js';
 
 const tap = (t, x = 100, y = 100) => ({ t, x, y });
 
@@ -27,4 +27,15 @@ test('three quick taps fire once; two more are needed for a second fire', () => 
   assert.equal(n, 1);
   h(tap(300));
   assert.equal(n, 2);
+});
+
+test('classifySwipe: long horizontal moves are swipes in the right direction', () => {
+  assert.equal(classifySwipe({ x: 200, y: 100 }, { x: 100, y: 110 }), 'left');
+  assert.equal(classifySwipe({ x: 100, y: 100 }, { x: 200, y: 90 }), 'right');
+});
+
+test('classifySwipe: short, vertical or diagonal moves are not swipes', () => {
+  assert.equal(classifySwipe({ x: 100, y: 100 }, { x: 140, y: 100 }), null);
+  assert.equal(classifySwipe({ x: 100, y: 100 }, { x: 110, y: 260 }), null);
+  assert.equal(classifySwipe({ x: 100, y: 100 }, { x: 200, y: 200 }), null);
 });
