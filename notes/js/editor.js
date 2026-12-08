@@ -62,13 +62,16 @@ const Editor = (() => {
     $('fileImage').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) insertImages(fs); };
     bindInput();
     let lastW = 0;
+    window.addEventListener('resize', refreshRect);
     new ResizeObserver(() => {
+      refreshRect();
       if (!nb) return;
       resizeOverlay();
       if (Math.abs(vp.clientWidth - lastW) > 2) { lastW = vp.clientWidth; fitWidth(currentPage()); } else { clampView(); applyView(); }
     }).observe(vp);
     document.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+    window.addEventListener('pagehide', flush);
     window.addEventListener('pagehide', flush);
   }
 
@@ -101,7 +104,7 @@ const Editor = (() => {
   }
 
   // ======================= saving =======================
-  function markDirty(page) { dirty.add(page); nb.updated = Date.now(); clearTimeout(saveT); saveT = setTimeout(flush, 500); }
+  function markDirty(page) { dirty.add(page); nb.updated = Date.now(); clearTimeout(saveT); saveT = setTimeout(flush, 1200); }
   function flush() {
     clearTimeout(saveT);
     if (!nb) return;
@@ -124,7 +127,7 @@ const Editor = (() => {
       const txts = document.createElement('div'); txts.className = 'layer-txt';
       el.append(imgs, txts);
       world.appendChild(el);
-      const rec = { el, imgs, txts, cache: null, cacheDirty: true, page: p, nodes: new Map() };
+      const rec = { el, imgs, txts, cache: null, cacheOk: false, ver: 0, page: p, nodes: new Map() };
       renderDom(rec);
       return rec;
     });
@@ -172,7 +175,7 @@ const Editor = (() => {
   function resizeOverlay() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     ov.width = ink.width = paperCv.width = Math.round(vp.clientWidth * dpr); ov.height = ink.height = paperCv.height = Math.round(vp.clientHeight * dpr);
-    drawOverlay(); updateCanvases();
+    lastPaperKey = null; drawOverlay(); updateCanvases();
   }
 
   // ======================= ink =======================
@@ -185,6 +188,7 @@ const Editor = (() => {
   // How long a full sharp redraw takes (smoothed). While it is cheap, the ink is
   // redrawn sharp on every frame, even while panning or pinching, so it never
   // shows a stretched picture. Only heavy pages fall back to cached pictures.
+  const stats = { ink: 0, inkMs: 0, ovl: 0, ovlMs: 0, blit: 0, vec: 0, build: 0 };
   let sharpCost = 0;
   function requestInk(mode) {
     if (mode === 'fast' && sharpCost < 10) mode = 'sharp';
@@ -193,31 +197,50 @@ const Editor = (() => {
   }
   function updateCanvases() { clearTimeout(sharpT); requestInk('sharp'); }
   const minW = () => 1.25 / (dpr * v.z);   // never thinner than ~1 screen pixel
+  // ---- finished ink ----
+  // Light pages are drawn as vectors every time. Pages with many strokes get a
+  // bitmap cache at exactly the screen's resolution, built in small slices while
+  // idle; panning then only copies pixels (still perfectly sharp, because the
+  // copy lands on whole device pixels). Zooming rebuilds it once the zoom settles.
+  const MAX_CACHE_PX = 14e6, CACHE_MIN_ITEMS = 40;
+  const cacheScale = () => dpr * v.z;
+  const cacheable = (rec) => rec.page.items.length > CACHE_MIN_ITEMS && PW * PH * cacheScale() * cacheScale() <= MAX_CACHE_PX;
+  const cacheValid = (rec) => rec.cache && rec.cacheOk && Math.abs(cacheScale() / rec.cacheRes - 1) < 0.0005;
+  const invalidate = (rec) => { rec.cacheOk = false; rec.ver = (rec.ver || 0) + 1; };
+  let lastPaperKey = null;
   function drawInk(fast) {
     if (!ictx) return;
+    const t0 = performance.now();
     ictx.setTransform(1, 0, 0, 1, 0, 0);
     ictx.clearRect(0, 0, ink.width, ink.height);
-    pctx.setTransform(1, 0, 0, 1, 0, 0);
-    pctx.clearRect(0, 0, paperCv.width, paperCv.height);
-    if (!nb) return;
-    const W = vp.clientWidth / v.z, H = vp.clientHeight / v.z;
+    if (!nb) { pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, paperCv.width, paperCv.height); lastPaperKey = null; return; }
+    // the paper only changes when the view or a page's paper changes
+    const pkey = v.x + '|' + v.y + '|' + v.z + '|' + dpr + '|' + ink.width + 'x' + ink.height + '|' + pages.map((p) => p.paper).join(',');
+    const drawPaper = pkey !== lastPaperKey;
+    if (drawPaper) { pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, paperCv.width, paperCv.height); lastPaperKey = pkey; }
+    const W = vp.clientWidth / v.z, H = vp.clientHeight / v.z, k = cacheScale();
     const x0 = v.x, x1 = v.x + W, y0 = v.y, y1 = v.y + H, mw = minW();
-    const t0 = performance.now();
     pe.forEach((rec, i) => {
       const t = top(i);
       if (t + PH < y0 - H || t > y1 + H) { releaseCanvas(rec); return; }
       if (t + PH < y0 || t > y1) return;
       // paper is drawn at screen resolution too, so its lines stay crisp when zoomed out
-      pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z));
-      pageTf(ictx, i);
+      if (drawPaper) { pageTf(pctx, i); Paper.draw(pctx, rec.page.paper, 1 / (dpr * v.z)); }
       const dk = Paper.isDark(rec.page.paper);
-      if (fast) {
-        // cached picture: placed on whole device pixels, so it is not resampled (no blur)
-        const k = dpr * v.z;
+      if (cacheValid(rec)) {
+        // copy of the cached page onto whole device pixels: no resampling, no blur
         ictx.setTransform(1, 0, 0, 1, Math.round(-v.x * k), Math.round((t - v.y) * k));
-        ictx.drawImage(pageCache(rec), 0, 0, Math.round(PW * k), Math.round(PH * k));
-        pageTf(ictx, i); drawCovers(rec, dk); return;
+        ictx.drawImage(rec.cache, 0, 0);
+        pageTf(ictx, i); drawCovers(rec, dk); stats.blit++;
+        return;
       }
+      if (fast && rec.cache && rec.cacheOk) {
+        // heavy page while the zoom is still changing: show the (stale) picture scaled
+        ictx.setTransform(1, 0, 0, 1, 0, 0); pageTf(ictx, i);
+        ictx.drawImage(rec.cache, 0, 0, PW, PH); drawCovers(rec, dk); stats.blit++;
+        return;
+      }
+      pageTf(ictx, i);
       const py0 = y0 - t, py1 = y1 - t;
       for (const it of rec.page.items) {
         if (it.t !== 'stroke') continue;
@@ -225,21 +248,49 @@ const Editor = (() => {
         if (b.x > x1 || b.x + b.w < x0 || b.y > py1 || b.y + b.h < py0) continue;
         R.drawStroke(ictx, it, mw, dk);
       }
-      drawCovers(rec, dk);
+      drawCovers(rec, dk); stats.vec++;
+      if (!fast && cacheable(rec) && !rec.building) scheduleBuild(rec);
     });
     maskOutsidePages();
-    if (!fast) sharpCost = sharpCost * 0.6 + (performance.now() - t0) * 0.4;
+    const dt = performance.now() - t0;
+    stats.ink++; stats.inkMs += dt;
+    if (!fast) sharpCost = sharpCost * 0.6 + dt * 0.4;
   }
   function drawCovers(rec, dk) { for (const it of rec.page.items) if (it.t === 'cover') R.drawCover(ictx, it, dk, minW()); }
+  // build (or rebuild) a page's bitmap cache a few milliseconds at a time
+  function scheduleBuild(rec) {
+    rec.building = true;
+    setTimeout(() => buildSlice(rec), 90);
+  }
+  function buildSlice(rec) {
+    if (!rec.building) return;
+    const k = cacheScale();
+    if (!nb || !pe.includes(rec) || !cacheable(rec)) { rec.building = false; return; }
+    if (!rec.cache || Math.abs(k / rec.cacheRes - 1) > 0.0005 || rec.bver !== rec.ver) {
+      if (!rec.cache) rec.cache = document.createElement('canvas');
+      rec.cache.width = Math.round(PW * k); rec.cache.height = Math.round(PH * k);   // also clears it
+      rec.cacheRes = rec.cache.width / PW; rec.cacheOk = false; rec.bidx = 0; rec.bver = rec.ver;
+    }
+    const c = rec.cache.getContext('2d'), res = rec.cacheRes, dk = Paper.isDark(rec.page.paper);
+    c.setTransform(res, 0, 0, res, 0, 0);
+    const items = rec.page.items, t0 = performance.now();
+    while (rec.bidx < items.length && performance.now() - t0 < 6) { const it = items[rec.bidx++]; if (it.t === 'stroke') R.drawStroke(c, it, 1 / res, dk); }
+    stats.build++;
+    if (rec.bidx < items.length) { setTimeout(() => buildSlice(rec), 12); return; }
+    rec.cacheOk = true; rec.building = false;
+  }
   // add one stroke to the screen without redrawing everything
   function inkStroke(i, st) {
-    pe[i].cacheDirty = true;
+    const rec = pe[i];
     if (!ictx) return;
     pageTf(ictx, i);
     // drawn exactly like the live stroke (no clipping, which can make edges jagged)
     R.drawStroke(ictx, st, minW(), isDarkPage(i));
-    drawCovers(pe[i], isDarkPage(i));
+    drawCovers(rec, isDarkPage(i));
     maskOutsidePages();
+    // keep a finished cache up to date; a cache that is still being built picks the stroke up itself
+    if (cacheValid(rec)) { const c = rec.cache.getContext('2d'); c.setTransform(rec.cacheRes, 0, 0, rec.cacheRes, 0, 0); R.drawStroke(c, st, 1 / rec.cacheRes, isDarkPage(i)); }
+    else if (!rec.building) invalidate(rec);
   }
   // ink that reaches past a page edge is wiped from the gaps between pages
   function maskOutsidePages() {
@@ -251,24 +302,8 @@ const Editor = (() => {
     ictx.restore();
   }
   const isDarkPage = (i) => !!pages[i] && Paper.isDark(pages[i].paper);
-  // a cached picture of the page used while moving; its resolution follows the zoom
-  // (a picture much bigger than the screen would turn grainy when shrunk)
-  function pageCache(rec) {
-    const want = clamp(v.z * dpr, 0.5, 2.5);
-    if (rec.cache && (want / rec.cacheRes > 1.5 || rec.cacheRes / want > 1.5)) releaseCanvas(rec);
-    if (!rec.cache) { rec.cache = document.createElement('canvas'); rec.cacheRes = want; rec.cache.width = PW * want; rec.cache.height = PH * want; rec.cacheDirty = true; }
-    if (rec.cacheDirty) {
-      const c = rec.cache.getContext('2d'), k = rec.cacheRes;
-      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, rec.cache.width, rec.cache.height);
-      c.setTransform(k, 0, 0, k, 0, 0);
-      const dk = Paper.isDark(rec.page.paper);
-      for (const it of rec.page.items) if (it.t === 'stroke') R.drawStroke(c, it, 1 / k, dk);
-      rec.cacheDirty = false;
-    }
-    return rec.cache;
-  }
-  function releaseCanvas(rec) { if (rec.cache) { rec.cache.width = rec.cache.height = 0; rec.cache = null; } }
-  function renderInk(rec) { if (!rec) return; rec.cacheDirty = true; requestInk('sharp'); }
+  function releaseCanvas(rec) { if (rec.cache) { rec.cache.width = rec.cache.height = 0; rec.cache = null; } rec.cacheOk = false; rec.building = false; }
+  function renderInk(rec) { if (!rec) return; invalidate(rec); requestInk('sharp'); }
   function renderDom(rec) {
     const seen = new Set();
     for (const it of rec.page.items) {
@@ -289,7 +324,9 @@ const Editor = (() => {
   function refreshPage(i) { const rec = pe[i]; if (!rec) return; renderInk(rec); renderDom(rec); }
 
   // ======================= coordinates =======================
-  function scr(e) { const r = vp.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  let vpRect = null;
+  const refreshRect = () => { vpRect = vp.getBoundingClientRect(); };
+  function scr(e) { const r = vpRect || (vpRect = vp.getBoundingClientRect()); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
   const toW = (s) => ({ x: s.x / v.z + v.x, y: s.y / v.z + v.y });
   function pageAtW(wy) {
     const i = Math.floor(wy / (PH + GAP));
@@ -329,7 +366,7 @@ const Editor = (() => {
   let inertia = 0;
   let pendingFocus = null;
 
-  R.onStampLoad = () => { pe.forEach((r) => { r.cacheDirty = true; }); requestInk('sharp'); reqOverlay(); };
+  R.onStampLoad = () => { pe.forEach(invalidate); requestInk('sharp'); reqOverlay(); };
   function bindInput() {
     vp.addEventListener('pointerdown', onDown);
     vp.addEventListener('pointermove', onMove);
@@ -1214,7 +1251,8 @@ const Editor = (() => {
   let ovRaf = 0;
   function reqOverlay() { if (!ovRaf) ovRaf = requestAnimationFrame(() => { ovRaf = 0; drawOverlay(); }); }
   function worldTf(pi) { octx.setTransform(dpr * v.z, 0, 0, dpr * v.z, -v.x * v.z * dpr, (top(pi) - v.y) * v.z * dpr); }
-  function drawOverlay() {
+  function drawOverlay() { const t0 = performance.now(); drawOverlayInner(); stats.ovl++; stats.ovlMs += performance.now() - t0; }
+  function drawOverlayInner() {
     if (!octx) return;
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, ov.width, ov.height);
@@ -1445,6 +1483,7 @@ const Editor = (() => {
   }
   function setPaper(i, paper, all) {
     (all ? pages : [pages[i]]).forEach((p) => { p.paper = paper; dirty.add(p); });
+    pe.forEach(invalidate);   // ink colours differ on black paper
     if (all) nb.paper = paper;
     updateCanvases();
     markDirty(pages[i]);
@@ -1530,5 +1569,5 @@ const Editor = (() => {
     if (map[k]) setTool(map[k]);
   }
 
-  return { init, open, flush, get nb() { return nb; } };
+  return { init, open, flush, stats, get nb() { return nb; } };
 })();
