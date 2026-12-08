@@ -1,5 +1,5 @@
-const CACHE = 'reminders-v4';
-const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/store.js', './js/voice.js', './js/gestures.js', './js/push.js', './js/config.js',
+const CACHE = 'reminders-v5';
+const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/store.js', './js/voice.js', './js/gestures.js', './js/push.js', './js/config.js', './js/viewport.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

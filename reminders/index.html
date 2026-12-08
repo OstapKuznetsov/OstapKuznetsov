@@ -23,25 +23,27 @@
 <div id="sheet" class="sheet" hidden>
   <div class="scrim" id="scrim"></div>
   <form class="panel" id="form" autocomplete="off">
-    <div class="row head"><strong id="sheetTitle">Новая заметка</strong><button type="button" id="btnClose" class="ghost" aria-label="Закрыть">✕</button></div>
-    <textarea id="fText" rows="3" placeholder="О чём напомнить?"></textarea>
+    <div class="row head">
+      <button type="button" id="btnClose" class="ghost" aria-label="Закрыть">✕</button>
+      <strong id="sheetTitle">Новая заметка</strong>
+      <span class="grow"></span>
+      <button type="button" id="btnDelete" class="danger" hidden>Удалить</button>
+      <button type="submit" id="btnSave" class="savebtn" disabled>Сохранить</button>
+    </div>
+    <textarea id="fText" rows="2" placeholder="О чём напомнить?"></textarea>
     <div id="voiceHint" class="hint" hidden></div>
     <div class="row">
       <label class="datebtn"><span id="fDateLabel">📅 Без даты</span><input type="date" id="fDate"></label>
+      <div class="timewrap">
+        <label class="datebtn" id="timeBtn"><span id="fTimeLabel">🕘 Время</span><input type="time" id="fTime" disabled></label>
+        <button type="button" id="btnClearTime" class="clear-time" aria-label="Сбросить время" hidden>✕</button>
+      </div>
       <button type="button" id="btnMic" class="mic" aria-label="Диктовать" hidden>🎙</button>
-    </div>
-    <div class="row">
-      <label class="datebtn" id="timeBtn"><span id="fTimeLabel">🕘 Время (после выбора дня)</span><input type="time" id="fTime" disabled></label>
-      <button type="button" id="btnClearTime" class="ghost" aria-label="Сбросить время" hidden>✕</button>
     </div>
     <div class="row chips">
       <button type="button" class="chip" data-days="0">Сегодня</button>
       <button type="button" class="chip" data-days="1">Завтра</button>
       <button type="button" class="chip" data-days="7">Через неделю</button>
-    </div>
-    <div class="row">
-      <button type="button" id="btnDelete" class="danger" hidden>Удалить</button>
-      <button type="submit" id="btnSave" class="save" disabled>Сохранить</button>
     </div>
   </form>
 </div>
