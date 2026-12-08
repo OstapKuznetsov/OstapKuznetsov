@@ -1,4 +1,5 @@
 import { syncItems } from './logic.js';
+import { DEFAULT_WORKER_URL } from './config.js';
 
 const KEY = 'reminders.push.v1';
 
@@ -23,7 +24,7 @@ export function getSettings(storage) {
     s.deviceId = crypto.randomUUID();
     try { storage.setItem(KEY, JSON.stringify(s)); } catch { /* без хранилища идентификатор будет новым при каждом запуске */ }
   }
-  return { workerUrl: s.workerUrl || null, deviceId: s.deviceId };
+  return { workerUrl: s.workerUrl || DEFAULT_WORKER_URL, deviceId: s.deviceId };
 }
 
 export function saveWorkerUrl(url, storage) {
@@ -90,4 +91,17 @@ export function scheduleSync(list) {
     pending = null;
     await doSync(list);
   }, 1000);
+}
+
+// Разрешение уже дано, а подписки нет (например, после переустановки): подписываемся молча, без кнопки.
+export async function ensureSubscribed(list = []) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in globalThis) || globalThis.Notification?.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (await reg.pushManager.getSubscription()) return;
+    const { workerUrl, deviceId } = getSettings();
+    const { publicKey } = await (await fetch(workerUrl + '/vapid')).json();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+    await post(workerUrl + '/sync', buildSyncBody(deviceId, sub.toJSON(), list, Date.now()));
+  } catch { /* повторим при следующем запуске */ }
 }

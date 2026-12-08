@@ -1,7 +1,7 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
 import { createDoubleTap, classifySwipe } from './gestures.js';
-import { enable, scheduleSync, flushSync, getSettings } from './push.js';
+import { enable, scheduleSync, flushSync, getSettings, ensureSubscribed } from './push.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, removeDone, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -277,6 +277,6 @@ document.addEventListener('click', (e) => {
 });
 
 render();
-scheduleSync(state.list);
+ensureSubscribed(state.list).then(() => scheduleSync(state.list));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
