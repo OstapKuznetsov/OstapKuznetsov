@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { validateSync, mergeSync, selectDue } from '../worker/worker.js';
 
 const ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
+const b64u = (n) => Buffer.from(crypto.getRandomValues(new Uint8Array(n))).toString('base64url');
+const SUB = () => ({ endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: b64u(65), auth: b64u(16) } });
 const item = (id, fireAt, text = 't') => ({ id, text, fireAt });
-const body = (extra = {}) => ({ deviceId: ID, sub: { endpoint: 'https://x' }, reminders: [item('a', 1000)], ...extra });
+const body = (extra = {}) => ({ deviceId: ID, sub: SUB(), reminders: [item('a', 1000)], ...extra });
 
 test('validateSync accepts a correct body', () => {
   const v = validateSync(body());
@@ -28,10 +30,10 @@ test('validateSync truncates text to 1000 chars', () => {
 
 test('mergeSync drops sent keys of deleted or rescheduled reminders, keeps unchanged', () => {
   const existing = { sub: null, reminders: [item('a', 1), item('b', 2)], sent: ['a:1', 'b:2'] };
-  const m = mergeSync(existing, { sub: { endpoint: 'https://x' }, reminders: [item('a', 1), item('b', 99)] });
+  const m = mergeSync(existing, { sub: { endpoint: 'https://x' }, reminders: [item('a', 1), item('b', 99)] }, 0);
   assert.deepEqual(m.sent, ['a:1']);
   assert.equal(m.sub.endpoint, 'https://x');
-  assert.equal(mergeSync(null, { sub: null, reminders: [] }).sent.length, 0);
+  assert.equal(mergeSync(null, { sub: null, reminders: [] }, 0).sent.length, 0);
 });
 
 test('selectDue honours the 6h window, future, and already sent', () => {
@@ -46,4 +48,32 @@ test('selectDue honours the 6h window, future, and already sent', () => {
   const due = selectDue(dev, now);
   assert.deepEqual(due.map((d) => d.id), ['ok']);
   assert.equal(due[0].key, 'ok:' + (now - 60 * 1000));
+});
+
+test('validateSync rejects unsafe or malformed subscriptions', () => {
+  const bad = [
+    { endpoint: 'https://evil.example/x', keys: SUB().keys },
+    { endpoint: 'http://web.push.apple.com/x', keys: SUB().keys },
+    [], 'str',
+    { endpoint: 'https://web.push.apple.com/x' },
+    { endpoint: 'https://web.push.apple.com/x', keys: { p256dh: b64u(10), auth: b64u(16) } },
+    { endpoint: 'https://web.push.apple.com/x', keys: { p256dh: b64u(65), auth: b64u(3) } },
+  ];
+  for (const sub of bad) assert.equal(validateSync(body({ sub })), null, JSON.stringify(sub));
+});
+
+test('validateSync accepts known push services and stores only endpoint and keys', () => {
+  for (const host of ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', 'wns2-par02p.notify.windows.com']) {
+    const sub = { ...SUB(), endpoint: `https://${host}/p`, expirationTime: null, extra: 1 };
+    const v = validateSync(body({ sub }));
+    assert.deepEqual(Object.keys(v.sub).sort(), ['endpoint', 'keys'], host);
+  }
+});
+
+test('mergeSync pre-marks a NEW already-due reminder as sent but keeps a known due one unsent', () => {
+  const now = 1_000_000;
+  const existing = { sub: null, reminders: [item('known', now - 60000)], sent: [] };
+  const m = mergeSync(existing, { sub: null, reminders: [item('known', now - 60000), item('fresh', now - 30000), item('future', now + 1000)] }, now);
+  assert.deepEqual(m.sent, ['fresh:' + (now - 30000)]);
+  assert.deepEqual(selectDue(m, now).map((d) => d.id), ['known']);
 });

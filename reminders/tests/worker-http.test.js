@@ -88,3 +88,43 @@ test('one failing device does not block the next', async () => {
   await worker.scheduled({}, env);
   assert.deepEqual(calls, ['https://push.example/ok']);
 });
+
+test('a successful send is persisted even if the next send throws', async () => {
+  const dev = await dueDevice(ID1, 'https://push.example/1');
+  dev.reminders = [{ id: 'r1', text: 'a', fireAt: Date.now() - 60000 }, { id: 'r2', text: 'b', fireAt: Date.now() - 50000 }];
+  env.KV.m.set('dev:' + ID1, JSON.stringify(dev));
+  let n = 0;
+  globalThis.fetch = async () => { n++; if (n === 2) throw new Error('net'); return new Response(null, { status: 201 }); };
+  await worker.scheduled({}, env);
+  assert.deepEqual(JSON.parse(env.KV.m.get('dev:' + ID1)).sent.length, 1);
+});
+
+test('cron does not clobber a /sync that lands while it is sending', async () => {
+  const dev = await dueDevice(ID1, 'https://push.example/1');
+  env.KV.m.set('dev:' + ID1, JSON.stringify(dev));
+  globalThis.fetch = async () => {
+    const d = JSON.parse(env.KV.m.get('dev:' + ID1));
+    d.reminders.push({ id: 'new', text: 'n', fireAt: Date.now() + 999999 });
+    env.KV.m.set('dev:' + ID1, JSON.stringify(d));
+    return new Response(null, { status: 201 });
+  };
+  await worker.scheduled({}, env);
+  const after = JSON.parse(env.KV.m.get('dev:' + ID1));
+  assert.ok(after.reminders.some((r) => r.id === 'new'), 'new reminder kept');
+  assert.equal(after.sent.length, 1);
+});
+
+test('oversized /sync body is rejected and nothing stored', async () => {
+  const big = Array.from({ length: 200 }, (_, i) => ({ id: 'i' + i, text: 'я'.repeat(1000), fireAt: i }));
+  const res = await post('/sync', { deviceId: ID1, sub: null, reminders: big });
+  assert.ok(res.status >= 400);
+  assert.equal(env.KV.m.size, 0);
+});
+
+test('identical repeated /sync does not write KV again', async () => {
+  let puts = 0;
+  const put = env.KV.put; env.KV.put = async (k, v) => { puts++; return put(k, v); };
+  const b = { deviceId: ID1, sub: null, reminders: [{ id: 'a', text: 't', fireAt: 1 }] };
+  await post('/sync', b); await post('/sync', b);
+  assert.equal(puts, 1);
+});

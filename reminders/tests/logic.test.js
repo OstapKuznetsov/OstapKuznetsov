@@ -109,3 +109,9 @@ test('old records without a time field still work', () => {
   assert.equal(fireAt(old), new Date(2026, 11, 9, 9, 0).getTime());
   assert.equal(bucketOf(old, NOW), 'tomorrow');
 });
+
+test('syncItems keeps a reminder that became due within the last 6h (so a sync cannot drop it)', () => {
+  const now = new Date(2026, 11, 8, 10, 3).getTime();
+  const list = [R('due', '2026-12-08', { time: '10:00' }), R('old', '2026-12-08', { time: '03:00' })];
+  assert.deepEqual(syncItems(list, now).map((x) => x.id), ['old', 'due'].filter((id) => id === 'due'));
+});

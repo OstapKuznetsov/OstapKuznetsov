@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { urlBase64ToUint8Array, buildSyncBody, getSettings } from '../js/push.js';
+import { urlBase64ToUint8Array, buildSyncBody, getSettings, scheduleSync, flushSync } from '../js/push.js';
 
 const fake = () => { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; };
 
@@ -27,4 +27,29 @@ test('getSettings returns the same deviceId on repeated calls', () => {
   assert.equal(a.deviceId, b.deviceId);
   assert.match(a.deviceId, /^[A-Za-z0-9-]{16,64}$/);
   assert.equal(a.workerUrl, null);
+});
+
+function stubBrowser(posts) {
+  const store = { 'reminders.push.v1': JSON.stringify({ deviceId: 'dev-1234567890abcdef', workerUrl: 'https://w.example' }) };
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  globalThis.Notification = { permission: 'granted' };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: { ready: Promise.resolve({ pushManager: { getSubscription: async () => ({ toJSON: () => ({ endpoint: 'https://e' }) }) } }) } } });
+  globalThis.fetch = async (u, o) => { posts.push({ u, body: JSON.parse(o.body) }); return { ok: true }; };
+}
+const LIST = [{ id: 'a', text: 't', date: '2999-01-01', time: null, done: false, createdAt: 1 }];
+
+test('flushSync sends the pending sync immediately and the debounce does not send again', async () => {
+  const posts = []; stubBrowser(posts);
+  scheduleSync(LIST);
+  await flushSync(LIST);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].u, 'https://w.example/sync');
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(posts.length, 1);
+});
+
+test('flushSync does nothing when no sync is pending', async () => {
+  const posts = []; stubBrowser(posts);
+  await flushSync(LIST);
+  assert.equal(posts.length, 0);
 });

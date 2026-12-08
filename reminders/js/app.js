@@ -1,7 +1,7 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
 import { createDoubleTap } from './gestures.js';
-import { enable, scheduleSync, getSettings } from './push.js';
+import { enable, scheduleSync, flushSync, getSettings } from './push.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -181,7 +181,13 @@ $('btnClose').addEventListener('click', stopVoice);
 $('form').addEventListener('submit', stopVoice);
 
 // перерисовать, когда приложение снова открыли (например, после полуночи)
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flushSync(state.list); return; }
+  render();
+  scheduleSync(state.list);
+});
+window.addEventListener('pagehide', () => flushSync(state.list));
+window.addEventListener('online', () => scheduleSync(state.list));
 window.addEventListener('focus', render);
 
 // ---- уведомления ----
@@ -216,5 +222,6 @@ document.addEventListener('click', (e) => {
 });
 
 render();
+scheduleSync(state.list);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

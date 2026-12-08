@@ -64,11 +64,30 @@ export async function enable(workerUrl, list = []) {
 }
 
 let timer = null;
-export function scheduleSync(list) {
+let pending = null;
+
+async function doSync(list) {
   const { workerUrl, deviceId } = getSettings();
+  try { await post(workerUrl + '/sync', buildSyncBody(deviceId, await currentSub(), list, Date.now())); } catch { /* повторится при открытии, возврате в сеть или следующем изменении */ }
+}
+
+// Отправить отложенную синхронизацию сразу (например, при сворачивании приложения).
+export async function flushSync(list) {
+  if (!timer) return;
+  clearTimeout(timer);
+  timer = null;
+  pending = null;
+  await doSync(list);
+}
+
+export function scheduleSync(list) {
+  const { workerUrl } = getSettings();
   if (!workerUrl || !('serviceWorker' in navigator) || globalThis.Notification?.permission !== 'granted') return;
   clearTimeout(timer);
+  pending = list;
   timer = setTimeout(async () => {
-    try { await post(workerUrl + '/sync', buildSyncBody(deviceId, await currentSub(), list, Date.now())); } catch { /* повторится при следующем изменении */ }
+    timer = null;
+    pending = null;
+    await doSync(list);
   }, 1000);
 }

@@ -2,6 +2,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 const DEFAULT_TIME = '09:00';
+const SYNC_WINDOW_MS = 6 * 3600 * 1000; // недавно сработавшие остаются в синхронизации, пока сервер их не отправил
 
 export function normalizeTime(t) {
   return typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : null;
@@ -18,7 +19,7 @@ export function syncItems(list, now, defaultTime = DEFAULT_TIME) {
   return list
     .filter((r) => !r.done && r.date)
     .map((r) => ({ id: r.id, text: r.text, fireAt: fireAt(r, defaultTime) }))
-    .filter((x) => x.fireAt > now)
+    .filter((x) => x.fireAt > now - SYNC_WINDOW_MS)
     .sort((a, b) => a.fireAt - b.fireAt);
 }
 

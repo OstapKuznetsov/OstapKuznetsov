@@ -3,24 +3,49 @@ const MAX_REMINDERS = 200;
 const MAX_TEXT = 1000;
 const DUE_WINDOW_MS = 6 * 3600 * 1000;
 
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/];
+const MAX_BODY = 65536;
+
+// Принимаем только настоящие подписки известных push-служб (иначе Worker стал бы POST-прокси на любой адрес).
+function cleanSub(sub) {
+  if (sub === null || sub === undefined) return null;
+  if (typeof sub !== 'object' || Array.isArray(sub) || typeof sub.endpoint !== 'string') return undefined;
+  let u;
+  try { u = new URL(sub.endpoint); } catch { return undefined; }
+  if (u.protocol !== 'https:' || !PUSH_HOSTS.some((re) => re.test(u.hostname))) return undefined;
+  const k = sub.keys;
+  if (!k || typeof k.p256dh !== 'string' || typeof k.auth !== 'string') return undefined;
+  try {
+    if (b64uDec(k.p256dh).length !== 65 || b64uDec(k.auth).length !== 16) return undefined;
+  } catch { return undefined; }
+  return { endpoint: sub.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } };
+}
+
 export function validateSync(body) {
   if (!body || typeof body !== 'object') return null;
   const { deviceId, sub, reminders } = body;
   if (typeof deviceId !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(deviceId)) return null;
   if (!Array.isArray(reminders) || reminders.length > MAX_REMINDERS) return null;
-  if (sub !== null && sub !== undefined && typeof sub !== 'object') return null;
+  const cleaned = cleanSub(sub);
+  if (cleaned === undefined) return null;
   const out = [];
   for (const r of reminders) {
     if (!r || typeof r.id !== 'string' || r.id.length > 64 || typeof r.text !== 'string' || !Number.isFinite(r.fireAt)) return null;
     out.push({ id: r.id, text: r.text.slice(0, MAX_TEXT), fireAt: r.fireAt });
   }
-  return { deviceId, sub: sub || null, reminders: out };
+  return { deviceId, sub: cleaned, reminders: out };
 }
 
-export function mergeSync(existing, incoming) {
-  const keys = new Set(incoming.reminders.map((r) => `${r.id}:${r.fireAt}`));
-  const sent = ((existing && existing.sent) || []).filter((k) => keys.has(k));
-  return { sub: incoming.sub, reminders: incoming.reminders, sent };
+const keyOf = (r) => `${r.id}:${r.fireAt}`;
+
+// Новые заметки, время которых уже прошло, считаем отправленными: при сохранении «в прошлое» уведомления нет.
+// Уже известные сработавшие, но не отправленные остаются в очереди.
+export function mergeSync(existing, incoming, now = Date.now()) {
+  const known = new Set(((existing && existing.reminders) || []).map(keyOf));
+  const keys = new Set(incoming.reminders.map(keyOf));
+  const sent = new Set(((existing && existing.sent) || []).filter((k) => keys.has(k)));
+  for (const r of incoming.reminders) if (!known.has(keyOf(r)) && r.fireAt <= now) sent.add(keyOf(r));
+  return { sub: incoming.sub, reminders: incoming.reminders, sent: [...sent] };
 }
 
 export function selectDue(device, now) {
@@ -100,7 +125,19 @@ const json = (obj, status = 200) =>
 const devKey = (id) => `dev:${id}`;
 
 async function readJson(request) {
-  try { return await request.json(); } catch { return null; }
+  try {
+    const text = await request.text();
+    if (text.length > MAX_BODY) return null;
+    return JSON.parse(text);
+  } catch { return null; }
+}
+
+// Отметить отправленное, перечитав актуальное состояние (параллельный /sync не должен затираться).
+async function markSent(env, name, key) {
+  const fresh = JSON.parse((await env.KV.get(name)) || 'null');
+  if (!fresh || !fresh.reminders.some((r) => keyOf(r) === key)) return;
+  if (!fresh.sent.includes(key)) fresh.sent.push(key);
+  await env.KV.put(name, JSON.stringify(fresh));
 }
 
 async function handleFetch(request, env) {
@@ -111,8 +148,9 @@ async function handleFetch(request, env) {
   if (request.method === 'POST' && pathname === '/sync') {
     const v = validateSync(await readJson(request));
     if (!v) return json({ error: 'bad request' }, 400);
-    const existing = JSON.parse((await env.KV.get(devKey(v.deviceId))) || 'null');
-    await env.KV.put(devKey(v.deviceId), JSON.stringify(mergeSync(existing, v)));
+    const raw = await env.KV.get(devKey(v.deviceId));
+    const next = JSON.stringify(mergeSync(JSON.parse(raw || 'null'), v));
+    if (next !== raw) await env.KV.put(devKey(v.deviceId), next); // без лишних записей в KV
     return json({ ok: true });
   }
   if (request.method === 'POST' && pathname === '/unsubscribe') {
@@ -133,13 +171,12 @@ async function handleScheduled(env) {
       try {
         const device = JSON.parse((await env.KV.get(name)) || 'null');
         if (!device || !device.sub) continue;
-        let changed = false;
         for (const due of selectDue(device, now)) {
           const { status } = await sendPush(device.sub, { title: 'Напоминание', body: due.text, tag: due.id }, vapid);
-          if (status === 404 || status === 410) { await env.KV.delete(name); changed = false; break; }
-          if (status >= 200 && status < 300) { device.sent.push(due.key); changed = true; }
+          if (status === 404 || status === 410) { await env.KV.delete(name); break; }
+          if (status >= 200 && status < 300) await markSent(env, name, due.key);
+          else console.error('push failed', status);
         }
-        if (changed) await env.KV.put(name, JSON.stringify(device));
       } catch {
         /* сбой одного устройства не должен мешать остальным */
       }
