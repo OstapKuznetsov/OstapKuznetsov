@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var KEY = "heater-password";
-  var MIN = 5, MAX = 35, STEP = 0.5;
+  var MIN = 10, MAX = 45, STEP = 1;
   var HM = function (ms) { var d = new Date(ms); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
   // Display order Monday first; values 0=Sunday..6=Saturday.
   var DAYS = [[1, "Пн"], [2, "Вт"], [3, "Ср"], [4, "Чт"], [5, "Пт"], [6, "Сб"], [0, "Вс"]];
@@ -110,7 +110,7 @@
 
   function bumpTemp(d) {
     var base = pendingTemp !== null ? pendingTemp : (state.temp || 20);
-    pendingTemp = Math.min(MAX, Math.max(MIN, Math.round((base + d) * 2) / 2));
+    pendingTemp = Math.min(MAX, Math.max(MIN, Math.round(base + d)));
     renderState();
     clearTimeout(tempTimer);
     tempTimer = setTimeout(function () {

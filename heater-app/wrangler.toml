@@ -18,5 +18,5 @@ DP_TEMP_SET = "temp_set"
 TZ = "Europe/Warsaw"
 # Panel temperature scale: "1" = whole degrees, "10" = tenths (21 C is sent as 210).
 TEMP_SCALE = "1"
-TEMP_MIN = "5"
-TEMP_MAX = "35"
+TEMP_MIN = "10"
+TEMP_MAX = "45"
