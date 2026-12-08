@@ -8,6 +8,7 @@
 
   var state = { on: false, temp: 0, online: true };
   var entries = [];
+  var scheduleLoaded = false;
   var timer = null;
   var pendingTemp = null;
   var tempTimer = null;
@@ -137,6 +138,9 @@
   function renderSchedule() {
     var ul = $("schedule");
     ul.textContent = "";
+    $("schedule-failed").hidden = scheduleLoaded;
+    $("add-open").hidden = !scheduleLoaded || !$("add-form").hidden;
+    if (!scheduleLoaded) { $("add-form").hidden = true; $("schedule-empty").hidden = true; return; }
     $("schedule-empty").hidden = entries.length > 0;
     entries.forEach(function (e) {
       var li = document.createElement("li");
@@ -169,14 +173,26 @@
       ul.appendChild(li);
     });
   }
+  // Resolves true only if the server accepted the list.
   function saveSchedule(list) {
-    return guard(api("PUT", "/api/schedule", list).then(function (saved) {
+    if (!scheduleLoaded) return Promise.resolve(false);
+    return api("PUT", "/api/schedule", list).then(function (saved) {
       entries = saved; setError(""); renderSchedule();
-    }));
+      return true;
+    }).catch(function (e) {
+      if (e.message !== "unauthorized") setError(e instanceof TypeError ? "Нет связи с сервером" : e.message);
+      return false;
+    });
   }
   function loadSchedule() {
-    return guard(api("GET", "/api/schedule").then(function (l) { entries = l; renderSchedule(); }));
+    return api("GET", "/api/schedule").then(function (l) {
+      entries = l; scheduleLoaded = true; renderSchedule();
+    }).catch(function (e) {
+      if (e.message === "unauthorized") return;
+      scheduleLoaded = false; renderSchedule();
+    });
   }
+  $("schedule-retry").addEventListener("click", loadSchedule);
 
   // Add form
   function buildDays() {
@@ -205,6 +221,7 @@
     $("add-temp").value = "";
   }
   $("add-open").addEventListener("click", function () {
+    if (!scheduleLoaded) return;
     $("add-form").hidden = false;
     $("add-open").hidden = true;
   });
@@ -231,7 +248,8 @@
     }
     var id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
     var entry = { id: id, days: days, time: $("add-time").value, action: action, enabled: true };
-    saveSchedule(entries.concat([entry])).then(function () {
+    saveSchedule(entries.concat([entry])).then(function (ok) {
+      if (!ok) return;
       $("add-form").hidden = true;
       $("add-open").hidden = false;
       resetAddForm();
@@ -255,8 +273,8 @@
 
   buildDays();
   start();
-  setInterval(function () { if (!$("app").hidden && pendingTemp === null) loadState(); }, 15000);
+  setInterval(function () { if ($("app").hidden) return; if (pendingTemp === null) loadState(); if (!scheduleLoaded) loadSchedule(); }, 15000);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && !$("app").hidden) { loadState(); loadTimer(); }
+    if (!document.hidden && !$("app").hidden) { loadState(); loadTimer(); loadSchedule(); }
   });
 })();
