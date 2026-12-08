@@ -40,3 +40,6 @@ textarea:focus{outline:2px solid var(--accent)}
 .hint{font-size:14px;color:var(--muted)}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:608px;margin:0 auto;z-index:20;display:flex;justify-content:space-between;align-items:center;background:#262626;border-radius:14px;padding:6px 6px 6px 16px}
 .toast[hidden]{display:none}.toast button{color:var(--accent);min-height:44px;padding:0 14px;font-weight:600}
+
+.datebtn.off{opacity:.45}
+.time{color:var(--accent)}

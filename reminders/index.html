@@ -30,6 +30,10 @@
       <label class="datebtn"><span id="fDateLabel">📅 Без даты</span><input type="date" id="fDate"></label>
       <button type="button" id="btnMic" class="mic" aria-label="Диктовать" hidden>🎙</button>
     </div>
+    <div class="row">
+      <label class="datebtn" id="timeBtn"><span id="fTimeLabel">🕘 Время (после выбора дня)</span><input type="time" id="fTime" disabled></label>
+      <button type="button" id="btnClearTime" class="ghost" aria-label="Сбросить время" hidden>✕</button>
+    </div>
     <div class="row chips">
       <button type="button" class="chip" data-days="0">Сегодня</button>
       <button type="button" class="chip" data-days="1">Завтра</button>

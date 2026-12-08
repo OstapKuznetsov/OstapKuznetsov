@@ -56,10 +56,11 @@ function itemEl(r, bucket) {
   t.className = 'text';
   t.textContent = r.text;
   body.append(t);
-  if (r.date && ['later', 'overdue', 'done'].includes(bucket)) {
+  const showDate = r.date && ['later', 'overdue', 'done'].includes(bucket);
+  if (showDate || r.time) {
     const d = document.createElement('span');
     d.className = 'date';
-    d.textContent = fmtDate(r.date);
+    d.textContent = [showDate ? fmtDate(r.date) : '', r.time || ''].filter(Boolean).join(' · ');
     body.append(d);
   }
   el.append(check, body);
@@ -79,6 +80,14 @@ let editingId = null, lastDeleted = null, toastTimer = null;
 function setDateLabel() {
   $('fDateLabel').textContent = $('fDate').value ? '📅 ' + fmtDate($('fDate').value) : '📅 Без даты';
 }
+function setTimeLabel() {
+  const has = !!$('fDate').value;
+  $('fTime').disabled = !has;
+  $('timeBtn').classList.toggle('off', !has);
+  if (!has) $('fTime').value = '';
+  $('fTimeLabel').textContent = !has ? '🕘 Время (после выбора дня)' : $('fTime').value ? '🕘 ' + $('fTime').value : '🕘 09:00 по умолчанию';
+  $('btnClearTime').hidden = !$('fTime').value;
+}
 function syncSave() { $('btnSave').disabled = !$('fText').value.trim(); }
 
 export function openSheet(id = null) {
@@ -90,7 +99,8 @@ export function openSheet(id = null) {
   $('fDate').value = r && r.date ? r.date : '';
   $('btnDelete').hidden = !r;
   $('voiceHint').hidden = true;
-  setDateLabel(); syncSave();
+  $('fTime').value = r && r.time ? r.time : '';
+  setDateLabel(); setTimeLabel(); syncSave();
   $('sheet').hidden = false;
   $('fText').focus();
 }
@@ -107,19 +117,21 @@ $('btnAdd').addEventListener('click', () => openSheet());
 $('btnClose').addEventListener('click', closeSheet);
 $('scrim').addEventListener('click', closeSheet);
 $('fText').addEventListener('input', syncSave);
-$('fDate').addEventListener('change', setDateLabel);
+$('fDate').addEventListener('change', () => { setDateLabel(); setTimeLabel(); });
+$('fTime').addEventListener('input', setTimeLabel);
+$('btnClearTime').addEventListener('click', () => { $('fTime').value = ''; setTimeLabel(); });
 document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
   $('fDate').value = addDays(todayStr(new Date()), Number(b.dataset.days));
-  setDateLabel();
+  setDateLabel(); setTimeLabel();
 }));
 $('form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const text = $('fText').value, date = $('fDate').value || null;
+  const text = $('fText').value, date = $('fDate').value || null, time = $('fTime').value || null;
   if (editingId) {
     if (!text.trim()) return;
-    commit(updateReminder(state.list, editingId, { text: text.trim(), date }));
+    commit(updateReminder(state.list, editingId, { text: text.trim(), date, time }));
   } else {
-    const r = createReminder({ text, date }, crypto.randomUUID(), Date.now());
+    const r = createReminder({ text, date, time }, crypto.randomUUID(), Date.now());
     if (!r) return;
     commit([...state.list, r]);
   }
