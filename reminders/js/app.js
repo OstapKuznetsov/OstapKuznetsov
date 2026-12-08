@@ -1,5 +1,6 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
+import { createDoubleTap } from './gestures.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -180,6 +181,14 @@ $('form').addEventListener('submit', stopVoice);
 // перерисовать, когда приложение снова открыли (например, после полуночи)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 window.addEventListener('focus', render);
+
+// ---- двойное нажатие на пустое место открывает новую заметку ----
+const onTap = createDoubleTap(() => { if ($('sheet').hidden) openSheet(); });
+// click, а не pointerup: фокус на поле текста должен ставиться после всех событий касания (иначе клавиатура на iOS не откроется)
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.item, button, .sheet, input, textarea, label, .toast')) return;
+  onTap({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+});
 
 render();
 
