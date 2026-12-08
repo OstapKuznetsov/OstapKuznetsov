@@ -1,0 +1,262 @@
+(function () {
+  "use strict";
+  var KEY = "heater-password";
+  var MIN = 5, MAX = 35, STEP = 0.5;
+  // Display order Monday first; values 0=Sunday..6=Saturday.
+  var DAYS = [[1, "Пн"], [2, "Вт"], [3, "Ср"], [4, "Чт"], [5, "Пт"], [6, "Сб"], [0, "Вс"]];
+  var $ = function (id) { return document.getElementById(id); };
+
+  var state = { on: false, temp: 0, online: true };
+  var entries = [];
+  var timer = null;
+  var pendingTemp = null;
+  var tempTimer = null;
+  var addOn = true;
+  var selectedDays = {};
+
+  function password() { return localStorage.getItem(KEY) || ""; }
+
+  function showLogin(msg) {
+    localStorage.removeItem(KEY);
+    $("app").hidden = true;
+    $("login").hidden = false;
+    $("login-error").textContent = msg || "";
+    $("password").value = "";
+  }
+  function showApp() { $("login").hidden = true; $("app").hidden = false; }
+  function setError(msg) { $("error").textContent = msg || ""; }
+
+  function api(method, path, body) {
+    var opts = { method: method, headers: { Authorization: "Bearer " + password() } };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) { showLogin("Неверный пароль"); throw new Error("unauthorized"); }
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(data.error || ("Ошибка " + r.status));
+        return data;
+      });
+    });
+  }
+
+  function guard(p) {
+    return p.catch(function (e) {
+      if (e.message === "unauthorized") return;
+      setError(e instanceof TypeError ? "Нет связи с сервером" : e.message);
+    });
+  }
+
+  function fmt(n) { return (Math.round(n * 2) / 2).toFixed(1).replace(".", ",") + "°"; }
+
+  function renderState() {
+    var el = $("state");
+    if (!state.online) {
+      el.textContent = "Нет связи с панелью";
+      el.className = "state";
+    } else {
+      el.textContent = state.on ? "Включено" : "Выключено";
+      el.className = "state" + (state.on ? " on" : "");
+    }
+    $("current").textContent = typeof state.current === "number" ? fmt(state.current) : "–";
+    var t = pendingTemp !== null ? pendingTemp : state.temp;
+    $("target").textContent = t ? fmt(t) : "–";
+    var p = $("power");
+    p.textContent = state.on ? "Выключить" : "Включить";
+    p.className = "big" + (state.on ? " on" : "");
+  }
+
+  function loadState() {
+    return guard(api("GET", "/api/state").then(function (s) {
+      state = s;
+      renderState();
+    }));
+  }
+
+  $("power").addEventListener("click", function () {
+    var next = !state.on;
+    guard(api("POST", "/api/power", { on: next }).then(function () {
+      state.on = next;
+      renderState();
+    }));
+  });
+
+  function bumpTemp(d) {
+    var base = pendingTemp !== null ? pendingTemp : (state.temp || 20);
+    pendingTemp = Math.min(MAX, Math.max(MIN, Math.round((base + d) * 2) / 2));
+    renderState();
+    clearTimeout(tempTimer);
+    tempTimer = setTimeout(function () {
+      var t = pendingTemp;
+      guard(api("POST", "/api/temp", { temp: t }).then(function () {
+        state.temp = t;
+        if (pendingTemp === t) pendingTemp = null;
+        renderState();
+      }, function (e) { pendingTemp = null; renderState(); throw e; }));
+    }, 600);
+  }
+  $("temp-down").addEventListener("click", function () { bumpTemp(-STEP); });
+  $("temp-up").addEventListener("click", function () { bumpTemp(STEP); });
+
+  // Timer
+  function renderTimer() {
+    var s = $("timer-status");
+    if (timer && timer.at) {
+      var mins = Math.max(0, Math.ceil((timer.at - Date.now()) / 60000));
+      var h = Math.floor(mins / 60), m = mins % 60;
+      var left = (h ? h + " ч " : "") + m + " мин";
+      s.textContent = (timer.action.on ? "Включить" : "Выключить") + " через " + left;
+      $("timer-cancel").hidden = false;
+    } else {
+      s.textContent = "Не задан";
+      $("timer-cancel").hidden = true;
+    }
+  }
+  function loadTimer() {
+    return guard(api("GET", "/api/timer").then(function (t) { timer = t; renderTimer(); }));
+  }
+  function setTimer(on) {
+    var minutes = Number($("timer-minutes").value);
+    if (!(minutes >= 1 && minutes <= 10080)) { setError("Минуты: от 1 до 10080"); return; }
+    guard(api("PUT", "/api/timer", { minutes: minutes, on: on }).then(function (t) {
+      timer = t; setError(""); renderTimer();
+    }));
+  }
+  $("timer-on").addEventListener("click", function () { setTimer(true); });
+  $("timer-off").addEventListener("click", function () { setTimer(false); });
+  $("timer-cancel").addEventListener("click", function () {
+    guard(api("DELETE", "/api/timer").then(function () { timer = null; renderTimer(); }));
+  });
+
+  // Schedule
+  function dayLabel(days) {
+    return DAYS.filter(function (d) { return days.indexOf(d[0]) !== -1; })
+      .map(function (d) { return d[1]; }).join(" ");
+  }
+  function renderSchedule() {
+    var ul = $("schedule");
+    ul.textContent = "";
+    $("schedule-empty").hidden = entries.length > 0;
+    entries.forEach(function (e) {
+      var li = document.createElement("li");
+      if (!e.enabled) li.className = "disabled";
+      var what = document.createElement("div");
+      what.className = "what" + (e.action.on ? " on" : "");
+      what.textContent = e.time + "  " + (e.action.on ? "Включить" : "Выключить") +
+        (typeof e.action.temp === "number" ? " · " + fmt(e.action.temp) : "");
+      var when = document.createElement("div");
+      when.className = "when";
+      when.textContent = dayLabel(e.days);
+      var row = document.createElement("div");
+      row.className = "row";
+      var tg = document.createElement("button");
+      tg.type = "button";
+      tg.textContent = e.enabled ? "Отключить" : "Включить";
+      tg.addEventListener("click", function () {
+        saveSchedule(entries.map(function (x) {
+          return x.id === e.id ? Object.assign({}, x, { enabled: !x.enabled }) : x;
+        }));
+      });
+      var del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Удалить";
+      del.addEventListener("click", function () {
+        saveSchedule(entries.filter(function (x) { return x.id !== e.id; }));
+      });
+      row.appendChild(tg); row.appendChild(del);
+      li.appendChild(what); li.appendChild(when); li.appendChild(row);
+      ul.appendChild(li);
+    });
+  }
+  function saveSchedule(list) {
+    return guard(api("PUT", "/api/schedule", list).then(function (saved) {
+      entries = saved; setError(""); renderSchedule();
+    }));
+  }
+  function loadSchedule() {
+    return guard(api("GET", "/api/schedule").then(function (l) { entries = l; renderSchedule(); }));
+  }
+
+  // Add form
+  function buildDays() {
+    var box = $("days");
+    DAYS.forEach(function (d) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "day";
+      b.textContent = d[1];
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", function () {
+        selectedDays[d[0]] = !selectedDays[d[0]];
+        b.setAttribute("aria-pressed", selectedDays[d[0]] ? "true" : "false");
+      });
+      box.appendChild(b);
+    });
+  }
+  function resetAddForm() {
+    selectedDays = {};
+    Array.prototype.forEach.call(document.querySelectorAll(".day"), function (b) {
+      b.setAttribute("aria-pressed", "false");
+    });
+    addOn = true;
+    $("add-action").textContent = "Включить";
+    $("add-action").setAttribute("aria-pressed", "true");
+    $("add-temp").value = "";
+  }
+  $("add-open").addEventListener("click", function () {
+    $("add-form").hidden = false;
+    $("add-open").hidden = true;
+  });
+  $("add-cancel").addEventListener("click", function () {
+    $("add-form").hidden = true;
+    $("add-open").hidden = false;
+    resetAddForm();
+  });
+  $("add-action").addEventListener("click", function () {
+    addOn = !addOn;
+    this.textContent = addOn ? "Включить" : "Выключить";
+    this.setAttribute("aria-pressed", addOn ? "true" : "false");
+  });
+  $("add-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var days = DAYS.map(function (d) { return d[0]; }).filter(function (d) { return selectedDays[d]; });
+    if (!days.length) { setError("Выберите дни"); return; }
+    var action = { on: addOn };
+    var tv = $("add-temp").value.trim().replace(",", ".");
+    if (addOn && tv !== "") {
+      var t = Number(tv);
+      if (!(t >= MIN && t <= MAX)) { setError("Температура: от 5 до 35"); return; }
+      action.temp = Math.round(t * 2) / 2;
+    }
+    var id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
+    var entry = { id: id, days: days, time: $("add-time").value, action: action, enabled: true };
+    saveSchedule(entries.concat([entry])).then(function () {
+      $("add-form").hidden = true;
+      $("add-open").hidden = false;
+      resetAddForm();
+    });
+  });
+
+  // Login
+  $("login-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var pw = $("password").value;
+    if (!pw) return;
+    localStorage.setItem(KEY, pw);
+    start();
+  });
+
+  function start() {
+    if (!password()) { showLogin(""); return; }
+    showApp();
+    loadState(); loadTimer(); loadSchedule();
+  }
+
+  buildDays();
+  start();
+  setInterval(function () { if (!$("app").hidden && pendingTemp === null) loadState(); }, 15000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !$("app").hidden) { loadState(); loadTimer(); }
+  });
+})();
