@@ -533,7 +533,15 @@ const Editor = (() => {
         const n = st.pts.length;
         let shp = null;
         if (isHl) shp = { type: 'line', pts: hlLine(st.pts[0], st.pts[1], st.pts[n - 3], st.pts[n - 2]) };
-        else shp = recognize(st.pts);
+        else {
+          shp = recognize(st.pts);
+          // not a known shape: a fairly straight stroke becomes one straight line
+          if (!shp) {
+            const q = st.pts, m = q.length, ex = q[m - 3] - q[0], ey = q[m - 2] - q[1], chord = Math.hypot(ex, ey);
+            let len = 0; for (let i = 3; i < m; i += 3) len += Math.hypot(q[i] - q[i - 3], q[i + 1] - q[i - 2]);
+            if (len > 25 && chord > len * 0.55) shp = { type: 'line', pts: [q[0], q[1], 0.5, q[m - 3], q[m - 2], 0.5] };
+          }
+        }
         if (!shp) return;
         raw = st.pts.slice(); shp.from = raw.length;
         snapped = shp; st.pts = shp.pts; st.sharp = true; reqOverlay();
@@ -685,7 +693,7 @@ const Editor = (() => {
     let len = 0; for (let i = 1; i < P.length; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
     if (len < 25) return null;
     const s = P[0], e = P[P.length - 1], chord = Math.hypot(e[0] - s[0], e[1] - s[1]);
-    if (chord > len * 0.9) return { type: 'line', pts: [s[0], s[1], 0.5, e[0], e[1], 0.5] };
+    if (chord > len * 0.85) return { type: 'line', pts: [s[0], s[1], 0.5, e[0], e[1], 0.5] };
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     P.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
     const size = Math.max(x1 - x0, y1 - y0);
