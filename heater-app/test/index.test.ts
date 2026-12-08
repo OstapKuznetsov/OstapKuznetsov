@@ -17,7 +17,7 @@ function makeKV() {
   };
 }
 
-function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSend?: boolean; status?: () => Promise<{ code: string; value: unknown }[]> } = {}) {
+function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSend?: boolean; functions?: unknown; failFunctions?: boolean; status?: () => Promise<{ code: string; value: unknown }[]> } = {}) {
   const kv = makeKV();
   const sent: { code: string; value: unknown }[][] = [];
   const state = { now: opts.now ?? T0, failSend: opts.failSend ?? false };
@@ -27,6 +27,10 @@ function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSe
       { code: "temp_set", value: 22 },
       { code: "temp_current", value: 19 },
     ]),
+    getFunctions: async () => {
+      if (opts.failFunctions) throw new TuyaError(1, "nope");
+      return opts.functions ?? { result: { functions: [{ code: "switch" }] } };
+    },
     sendCommands: async (c: { code: string; value: unknown }[]) => {
       sent.push(c);
       await opts.onSend?.();
@@ -65,6 +69,24 @@ describe("auth", () => {
   it("404 json for unknown path when authed", async () => {
     const r = await setup().req("/api/zzz");
     expect(r.status).toBe(404);
+    expect(await r.json()).toHaveProperty("error");
+  });
+});
+
+describe("debug functions", () => {
+  it("401 without auth", async () => {
+    const r = await setup().req("/api/debug/functions", {}, false);
+    expect(r.status).toBe(401);
+  });
+  it("returns the client's functions", async () => {
+    const functions = { result: { functions: [{ code: "temp_set" }] } };
+    const r = await setup({ functions }).req("/api/debug/functions");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual(functions);
+  });
+  it("502 on TuyaError", async () => {
+    const r = await setup({ failFunctions: true }).req("/api/debug/functions");
+    expect(r.status).toBe(502);
     expect(await r.json()).toHaveProperty("error");
   });
 });

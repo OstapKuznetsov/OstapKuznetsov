@@ -16,6 +16,7 @@ export interface Env {
 
 export interface TuyaClientLike {
   getStatus(): Promise<{ code: string; value: unknown }[]>;
+  getFunctions(): Promise<unknown>;
   sendCommands(cmds: { code: string; value: unknown }[]): Promise<void>;
 }
 
@@ -80,6 +81,13 @@ export function createApp(deps: Deps) {
         });
       } catch {
         return json({ on: false, temp: 0, online: false });
+      }
+    }
+    if (path === "/api/debug/functions" && m === "GET") {
+      try {
+        return json(await client.getFunctions());
+      } catch (e) {
+        return err(502, `could not read device functions: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     if (path === "/api/power" && m === "POST") {
