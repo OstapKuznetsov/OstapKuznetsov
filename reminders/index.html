@@ -17,7 +17,7 @@
 <body>
 <header class="top">
   <h1>Напоминания</h1>
-  <button id="btnAdd" class="add" aria-label="Добавить">＋</button>
+  <div class="actions"><button id="btnSettings" class="gear" aria-label="Уведомления">⚙</button><button id="btnAdd" class="add" aria-label="Добавить">＋</button></div>
 </header>
 <main id="list"></main>
 <div id="sheet" class="sheet" hidden>
@@ -44,6 +44,16 @@
       <button type="submit" id="btnSave" class="save" disabled>Сохранить</button>
     </div>
   </form>
+</div>
+<div id="settings" class="sheet" hidden>
+  <div class="scrim" id="settingsScrim"></div>
+  <div class="panel">
+    <div class="row head"><strong>Уведомления</strong><button type="button" id="settingsClose" class="ghost" aria-label="Закрыть">✕</button></div>
+    <p class="hint">Адрес вашего Worker на Cloudflare. Инструкция: reminders/worker/README.md</p>
+    <input id="workerUrl" type="url" inputmode="url" placeholder="https://reminders.ваш-поддомен.workers.dev" autocomplete="off">
+    <button type="button" id="btnEnable" class="save">Включить уведомления</button>
+    <div id="pushStatus" class="hint"></div>
+  </div>
 </div>
 <div id="toast" class="toast" hidden><span id="toastText"></span><button id="btnUndo" type="button">Отменить</button></div>
 <script type="module" src="js/app.js"></script>

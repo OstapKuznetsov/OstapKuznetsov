@@ -1,6 +1,7 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
 import { createDoubleTap } from './gestures.js';
+import { enable, scheduleSync, getSettings } from './push.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -72,6 +73,7 @@ export function commit(list) {
   state.list = list;
   save(list);
   render();
+  scheduleSync(list);
 }
 
 // ---- лист заметки ----
@@ -182,8 +184,31 @@ $('form').addEventListener('submit', stopVoice);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 window.addEventListener('focus', render);
 
+// ---- уведомления ----
+const PUSH_TEXT = {
+  ok: 'Готово. Уведомления включены.',
+  denied: 'Разрешение не дано. Разрешите уведомления в настройках телефона.',
+  unsupported: 'Этот браузер не поддерживает уведомления. На iPhone нужен iOS 16.4+ и установка на экран «Домой».',
+  network: 'Не удалось связаться с сервером. Проверьте адрес Worker.',
+};
+$('btnSettings').addEventListener('click', () => {
+  $('workerUrl').value = getSettings().workerUrl || '';
+  $('pushStatus').textContent = '';
+  $('settings').hidden = false;
+});
+const closeSettings = () => { $('settings').hidden = true; };
+$('settingsClose').addEventListener('click', closeSettings);
+$('settingsScrim').addEventListener('click', closeSettings);
+$('btnEnable').addEventListener('click', async () => {
+  const url = $('workerUrl').value.trim();
+  if (!/^https:\/\//.test(url)) { $('pushStatus').textContent = 'Введите адрес, который начинается с https://'; return; }
+  $('pushStatus').textContent = 'Подключаю…';
+  const r = await enable(url, state.list);
+  $('pushStatus').textContent = r.ok ? PUSH_TEXT.ok : PUSH_TEXT[r.reason];
+});
+
 // ---- двойное нажатие на пустое место открывает новую заметку ----
-const onTap = createDoubleTap(() => { if ($('sheet').hidden) openSheet(); });
+const onTap = createDoubleTap(() => { if ($('sheet').hidden && $('settings').hidden) openSheet(); });
 // click, а не pointerup: фокус на поле текста должен ставиться после всех событий касания (иначе клавиатура на iOS не откроется)
 document.addEventListener('click', (e) => {
   if (e.target.closest('.item, button, .sheet, input, textarea, label, .toast')) return;
