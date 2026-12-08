@@ -1,4 +1,5 @@
 import { load, save } from './store.js';
+import { isSupported, listen } from './voice.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -133,5 +134,27 @@ $list.addEventListener('click', (e) => {
   if (e.target.closest('.check')) commit(toggleDone(state.list, item.dataset.id));
   else if (e.target.closest('.body')) openSheet(item.dataset.id);
 });
+
+// ---- голос: заполняет только текст, дату не трогает ----
+const HINTS = {
+  unsupported: 'Диктовка недоступна. Нажмите микрофон на клавиатуре телефона.',
+  'not-allowed': 'Нет доступа к микрофону. Разрешите его или нажмите микрофон на клавиатуре телефона.',
+};
+let voice = null;
+function stopVoice() { if (voice) voice.stop(); voice = null; $('btnMic').classList.remove('on'); }
+$('btnMic').hidden = false;
+$('btnMic').addEventListener('click', () => {
+  if (voice) { stopVoice(); return; }
+  const base = $('fText').value.trim();
+  $('voiceHint').hidden = true;
+  $('btnMic').classList.add('on');
+  voice = listen({
+    onText: (t) => { $('fText').value = base ? base + ' ' + t.trim() : t.trim(); syncSave(); },
+    onEnd: () => { voice = null; $('btnMic').classList.remove('on'); },
+    onError: (e) => { $('voiceHint').textContent = HINTS[e] || HINTS.unsupported; $('voiceHint').hidden = false; },
+  });
+});
+$('btnClose').addEventListener('click', stopVoice);
+$('form').addEventListener('submit', stopVoice);
 
 render();
