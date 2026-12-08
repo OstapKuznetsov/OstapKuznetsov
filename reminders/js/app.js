@@ -1,5 +1,5 @@
 import { load, save } from './store.js';
-import { groupReminders } from './logic.js';
+import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
 const ORDER = ['overdue', 'today', 'tomorrow', 'later', 'nodate', 'done'];
@@ -63,5 +63,75 @@ export function commit(list) {
   save(list);
   render();
 }
+
+// ---- лист заметки ----
+const $ = (id) => document.getElementById(id);
+let editingId = null, lastDeleted = null, toastTimer = null;
+
+function setDateLabel() {
+  $('fDateLabel').textContent = $('fDate').value ? '📅 ' + fmtDate($('fDate').value) : '📅 Без даты';
+}
+function syncSave() { $('btnSave').disabled = !$('fText').value.trim(); }
+
+export function openSheet(id = null) {
+  editingId = id;
+  const r = id && state.list.find((x) => x.id === id);
+  $('sheetTitle').textContent = r ? 'Правка' : 'Новая заметка';
+  $('fText').value = r ? r.text : '';
+  $('fDate').value = r && r.date ? r.date : '';
+  $('btnDelete').hidden = !r;
+  $('voiceHint').hidden = true;
+  setDateLabel(); syncSave();
+  $('sheet').hidden = false;
+  $('fText').focus();
+}
+export function closeSheet() { $('sheet').hidden = true; editingId = null; }
+
+function showToast(text) {
+  $('toastText').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; lastDeleted = null; }, 5000);
+}
+
+$('btnAdd').addEventListener('click', () => openSheet());
+$('btnClose').addEventListener('click', closeSheet);
+$('scrim').addEventListener('click', closeSheet);
+$('fText').addEventListener('input', syncSave);
+$('fDate').addEventListener('change', setDateLabel);
+document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+  $('fDate').value = addDays(todayStr(new Date()), Number(b.dataset.days));
+  setDateLabel();
+}));
+$('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('fText').value, date = $('fDate').value || null;
+  if (editingId) {
+    if (!text.trim()) return;
+    commit(updateReminder(state.list, editingId, { text: text.trim(), date }));
+  } else {
+    const r = createReminder({ text, date }, crypto.randomUUID(), Date.now());
+    if (!r) return;
+    commit([...state.list, r]);
+  }
+  closeSheet();
+});
+$('btnDelete').addEventListener('click', () => {
+  lastDeleted = state.list.find((x) => x.id === editingId);
+  commit(removeReminder(state.list, editingId));
+  closeSheet();
+  showToast('Удалено');
+});
+$('btnUndo').addEventListener('click', () => {
+  if (lastDeleted) commit(insertReminder(state.list, lastDeleted));
+  lastDeleted = null;
+  $('toast').hidden = true;
+});
+$list.addEventListener('click', (e) => {
+  const item = e.target.closest('.item');
+  if (!item) return;
+  if (e.target.closest('.check')) commit(toggleDone(state.list, item.dataset.id));
+  else if (e.target.closest('.body')) openSheet(item.dataset.id);
+});
 
 render();
