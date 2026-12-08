@@ -367,7 +367,7 @@ describe("cron issue", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-  const issueOf = async (req: ReturnType<typeof setup>["req"]) => (await (await req("/api/state")).json()).cronIssue;
+  const issueOf = async (req: ReturnType<typeof setup>["req"]) => ((await (await req("/api/state")).json()) as { cronIssue: any }).cronIssue;
 
   it("failure past the retry window leaves a stored issue visible in /api/state", async () => {
     const { req, app, state, kv } = setup({ failSend: true });
