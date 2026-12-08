@@ -1,0 +1,22 @@
+name = "heater-app"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[assets]
+directory = "public"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+DP_SWITCH = "switch"
+DP_TEMP_SET = "temp_set"
+TZ = "Europe/Warsaw"
+# Panel temperature scale: "1" = whole degrees, "10" = tenths (21 C is sent as 210).
+TEMP_SCALE = "1"
+TEMP_MIN = "10"
+TEMP_MAX = "45"
