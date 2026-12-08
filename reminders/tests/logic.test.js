@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   todayStr, addDays, bucketOf, groupReminders, badgeCount,
   createReminder, updateReminder, toggleDone, removeReminder, insertReminder,
+  normalizeTime, fireAt, syncItems,
 } from '../js/logic.js';
 
 const NOW = new Date(2026, 11, 8, 12, 0); // 8 дек 2026, локально
@@ -63,4 +64,54 @@ test('update, toggle, remove return new lists', () => {
 test('insertReminder twice with same id keeps one', () => {
   const r = R('a', null);
   assert.equal(insertReminder(insertReminder([], r), r).length, 1);
+});
+
+test('normalizeTime accepts HH:MM only', () => {
+  assert.equal(normalizeTime('18:30'), '18:30');
+  assert.equal(normalizeTime('25:99'), null);
+  assert.equal(normalizeTime('abc'), null);
+  assert.equal(normalizeTime('9:05'), null);
+});
+
+test('createReminder drops time without a date, keeps it with a date', () => {
+  assert.equal(createReminder({ text: 'a', date: null, time: '10:00' }, 'a', 0).time, null);
+  assert.equal(createReminder({ text: 'a', date: '2026-12-09', time: '10:00' }, 'a', 0).time, '10:00');
+});
+
+test('updateReminder clears time when date is cleared', () => {
+  const list = [R('a', '2026-12-09', { time: '10:00' })];
+  assert.equal(updateReminder(list, 'a', { date: null })[0].time, null);
+});
+
+test('fireAt is the local moment; default 09:00; null without date', () => {
+  assert.equal(fireAt(R('a', '2026-12-09', { time: '18:30' })), new Date(2026, 11, 9, 18, 30).getTime());
+  assert.equal(fireAt(R('a', '2026-12-09')), new Date(2026, 11, 9, 9, 0).getTime());
+  assert.equal(fireAt(R('a', null)), null);
+});
+
+test('syncItems skips done, undated and past; sorts by fireAt', () => {
+  const now = new Date(2026, 11, 8, 12, 0).getTime();
+  const list = [
+    R('late', '2026-12-10'), R('soon', '2026-12-09', { time: '08:00' }),
+    R('done', '2026-12-09', { done: true }), R('nodate', null), R('past', '2026-12-07'),
+  ];
+  assert.deepEqual(syncItems(list, now).map((x) => x.id), ['soon', 'late']);
+  assert.deepEqual(Object.keys(syncItems(list, now)[0]).sort(), ['fireAt', 'id', 'text']);
+});
+
+test('groupReminders puts 08:00 before a no-time reminder on the same day', () => {
+  const g = groupReminders([R('n', '2026-12-09', { createdAt: 1 }), R('e', '2026-12-09', { time: '08:00', createdAt: 2 })], NOW);
+  assert.deepEqual(g.tomorrow.map((r) => r.id), ['e', 'n']);
+});
+
+test('old records without a time field still work', () => {
+  const old = { id: 'o', text: 'x', date: '2026-12-09', done: false, createdAt: 1 };
+  assert.equal(fireAt(old), new Date(2026, 11, 9, 9, 0).getTime());
+  assert.equal(bucketOf(old, NOW), 'tomorrow');
+});
+
+test('syncItems keeps a reminder that became due within the last 6h (so a sync cannot drop it)', () => {
+  const now = new Date(2026, 11, 8, 10, 3).getTime();
+  const list = [R('due', '2026-12-08', { time: '10:00' }), R('old', '2026-12-08', { time: '03:00' })];
+  assert.deepEqual(syncItems(list, now).map((x) => x.id), ['old', 'due'].filter((id) => id === 'due'));
 });

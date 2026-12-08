@@ -1,5 +1,7 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
+import { createDoubleTap } from './gestures.js';
+import { enable, scheduleSync, flushSync, getSettings } from './push.js';
 import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
@@ -56,10 +58,11 @@ function itemEl(r, bucket) {
   t.className = 'text';
   t.textContent = r.text;
   body.append(t);
-  if (r.date && ['later', 'overdue', 'done'].includes(bucket)) {
+  const showDate = r.date && ['later', 'overdue', 'done'].includes(bucket);
+  if (showDate || r.time) {
     const d = document.createElement('span');
     d.className = 'date';
-    d.textContent = fmtDate(r.date);
+    d.textContent = [showDate ? fmtDate(r.date) : '', r.time || ''].filter(Boolean).join(' · ');
     body.append(d);
   }
   el.append(check, body);
@@ -70,6 +73,7 @@ export function commit(list) {
   state.list = list;
   save(list);
   render();
+  scheduleSync(list);
 }
 
 // ---- лист заметки ----
@@ -78,6 +82,14 @@ let editingId = null, lastDeleted = null, toastTimer = null;
 
 function setDateLabel() {
   $('fDateLabel').textContent = $('fDate').value ? '📅 ' + fmtDate($('fDate').value) : '📅 Без даты';
+}
+function setTimeLabel() {
+  const has = !!$('fDate').value;
+  $('fTime').disabled = !has;
+  $('timeBtn').classList.toggle('off', !has);
+  if (!has) $('fTime').value = '';
+  $('fTimeLabel').textContent = !has ? '🕘 Время (после выбора дня)' : $('fTime').value ? '🕘 ' + $('fTime').value : '🕘 09:00 по умолчанию';
+  $('btnClearTime').hidden = !$('fTime').value;
 }
 function syncSave() { $('btnSave').disabled = !$('fText').value.trim(); }
 
@@ -90,7 +102,8 @@ export function openSheet(id = null) {
   $('fDate').value = r && r.date ? r.date : '';
   $('btnDelete').hidden = !r;
   $('voiceHint').hidden = true;
-  setDateLabel(); syncSave();
+  $('fTime').value = r && r.time ? r.time : '';
+  setDateLabel(); setTimeLabel(); syncSave();
   $('sheet').hidden = false;
   $('fText').focus();
 }
@@ -107,19 +120,21 @@ $('btnAdd').addEventListener('click', () => openSheet());
 $('btnClose').addEventListener('click', closeSheet);
 $('scrim').addEventListener('click', closeSheet);
 $('fText').addEventListener('input', syncSave);
-$('fDate').addEventListener('change', setDateLabel);
+$('fDate').addEventListener('change', () => { setDateLabel(); setTimeLabel(); });
+$('fTime').addEventListener('input', setTimeLabel);
+$('btnClearTime').addEventListener('click', () => { $('fTime').value = ''; setTimeLabel(); });
 document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
   $('fDate').value = addDays(todayStr(new Date()), Number(b.dataset.days));
-  setDateLabel();
+  setDateLabel(); setTimeLabel();
 }));
 $('form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const text = $('fText').value, date = $('fDate').value || null;
+  const text = $('fText').value, date = $('fDate').value || null, time = $('fTime').value || null;
   if (editingId) {
     if (!text.trim()) return;
-    commit(updateReminder(state.list, editingId, { text: text.trim(), date }));
+    commit(updateReminder(state.list, editingId, { text: text.trim(), date, time }));
   } else {
-    const r = createReminder({ text, date }, crypto.randomUUID(), Date.now());
+    const r = createReminder({ text, date, time }, crypto.randomUUID(), Date.now());
     if (!r) return;
     commit([...state.list, r]);
   }
@@ -166,9 +181,47 @@ $('btnClose').addEventListener('click', stopVoice);
 $('form').addEventListener('submit', stopVoice);
 
 // перерисовать, когда приложение снова открыли (например, после полуночи)
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flushSync(state.list); return; }
+  render();
+  scheduleSync(state.list);
+});
+window.addEventListener('pagehide', () => flushSync(state.list));
+window.addEventListener('online', () => scheduleSync(state.list));
 window.addEventListener('focus', render);
 
+// ---- уведомления ----
+const PUSH_TEXT = {
+  ok: 'Готово. Уведомления включены.',
+  denied: 'Разрешение не дано. Разрешите уведомления в настройках телефона.',
+  unsupported: 'Этот браузер не поддерживает уведомления. На iPhone нужен iOS 16.4+ и установка на экран «Домой».',
+  network: 'Не удалось связаться с сервером. Проверьте адрес Worker.',
+};
+$('btnSettings').addEventListener('click', () => {
+  $('workerUrl').value = getSettings().workerUrl || '';
+  $('pushStatus').textContent = '';
+  $('settings').hidden = false;
+});
+const closeSettings = () => { $('settings').hidden = true; };
+$('settingsClose').addEventListener('click', closeSettings);
+$('settingsScrim').addEventListener('click', closeSettings);
+$('btnEnable').addEventListener('click', async () => {
+  const url = $('workerUrl').value.trim();
+  if (!/^https:\/\//.test(url)) { $('pushStatus').textContent = 'Введите адрес, который начинается с https://'; return; }
+  $('pushStatus').textContent = 'Подключаю…';
+  const r = await enable(url, state.list);
+  $('pushStatus').textContent = r.ok ? PUSH_TEXT.ok : PUSH_TEXT[r.reason];
+});
+
+// ---- двойное нажатие на пустое место открывает новую заметку ----
+const onTap = createDoubleTap(() => { if ($('sheet').hidden && $('settings').hidden) openSheet(); });
+// click, а не pointerup: фокус на поле текста должен ставиться после всех событий касания (иначе клавиатура на iOS не откроется)
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.item, button, .sheet, input, textarea, label, .toast')) return;
+  onTap({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+});
+
 render();
+scheduleSync(state.list);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
