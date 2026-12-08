@@ -4,7 +4,8 @@ import { TuyaError } from "../src/tuya";
 import type { Entry } from "../src/schedule";
 
 const PW = "secret";
-const env = { APP_PASSWORD: PW, DP_SWITCH: "switch", DP_TEMP_SET: "temp_set", TZ: "UTC" };
+const baseEnv: { APP_PASSWORD: string; DP_SWITCH: string; DP_TEMP_SET: string; TZ: string; TEMP_SCALE?: string; TEMP_MIN?: string; TEMP_MAX?: string } = { APP_PASSWORD: PW, DP_SWITCH: "switch", DP_TEMP_SET: "temp_set", TZ: "UTC" };
+type Dev = { online: boolean; status: { code: string; value: unknown }[] };
 const T0 = Date.UTC(2026, 0, 5, 7, 0, 0); // Monday 07:00 UTC
 
 function makeKV() {
@@ -17,16 +18,21 @@ function makeKV() {
   };
 }
 
-function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSend?: boolean; functions?: unknown; failFunctions?: boolean; status?: () => Promise<{ code: string; value: unknown }[]> } = {}) {
+function setup(opts: { onSend?: () => void | Promise<void>; now?: number; failSend?: boolean; functions?: unknown; failFunctions?: boolean; device?: () => Promise<Dev>; envExtra?: Partial<typeof baseEnv> } = {}) {
+  const env = { ...baseEnv, ...opts.envExtra };
   const kv = makeKV();
   const sent: { code: string; value: unknown }[][] = [];
   const state = { now: opts.now ?? T0, failSend: opts.failSend ?? false };
   const client = {
-    getStatus: opts.status ?? (async () => [
-      { code: "switch", value: true },
-      { code: "temp_set", value: 22 },
-      { code: "temp_current", value: 19 },
-    ]),
+    getDevice: opts.device ?? (async () => ({
+      online: true,
+      status: [
+        { code: "switch", value: true },
+        { code: "temp_set", value: 22 },
+        { code: "temp_current", value: 19 },
+      ],
+    })),
+    getStatus: async () => [{ code: "switch", value: true }, { code: "temp_set", value: 220 }],
     getFunctions: async () => {
       if (opts.failFunctions) throw new TuyaError(1, "nope");
       return opts.functions ?? { result: { functions: [{ code: "switch" }] } };
@@ -131,16 +137,71 @@ describe("commands", () => {
 describe("state", () => {
   it("maps status", async () => {
     const r = await setup().req("/api/state");
-    expect(await r.json()).toEqual({ on: true, temp: 22, current: 19, online: true });
+    expect(await r.json()).toEqual({ on: true, temp: 22, current: 19, online: true, min: 5, max: 35, cronIssue: null });
   });
-  it("online false on TuyaError", async () => {
-    const r = await setup({ status: async () => { throw new TuyaError(1, "x"); } }).req("/api/state");
+  it("offline panel -> offline:true, not an error", async () => {
+    const r = await setup({ device: async () => ({ online: false, status: [{ code: "switch", value: true }] }) }).req("/api/state");
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ on: false, temp: 0, online: false });
+    const b = await r.json();
+    expect(b).toMatchObject({ online: false, offline: true });
+    expect(b).not.toHaveProperty("error");
   });
-  it("online false on network failure", async () => {
-    const r = await setup({ status: async () => { throw new TypeError("fetch failed"); } }).req("/api/state");
-    expect(await r.json()).toEqual({ on: false, temp: 0, online: false });
+  it("TuyaError -> online false with error message", async () => {
+    const r = await setup({ device: async () => { throw new TuyaError(1106, "permission deny"); } }).req("/api/state");
+    expect(r.status).toBe(200);
+    const b = await r.json();
+    expect(b).toMatchObject({ online: false, error: "permission deny" });
+    expect(b).not.toHaveProperty("offline");
+  });
+  it("network exception -> error message", async () => {
+    const r = await setup({ device: async () => { throw new TypeError("fetch failed"); } }).req("/api/state");
+    expect(await r.json()).toMatchObject({ online: false, error: "fetch failed" });
+  });
+  it("exposes configured temperature range", async () => {
+    const b = await (await setup({ envExtra: { TEMP_MIN: "10", TEMP_MAX: "30" } }).req("/api/state")).json();
+    expect(b).toMatchObject({ min: 10, max: 30 });
+  });
+});
+
+describe("temperature scale", () => {
+  const dev10 = async () => ({ online: true, status: [{ code: "switch", value: true }, { code: "temp_set", value: 215 }, { code: "temp_current", value: 193 }] });
+  it("scale 10: state divides, rounds to 0.5", async () => {
+    const b = await (await setup({ device: dev10, envExtra: { TEMP_SCALE: "10" } }).req("/api/state")).json();
+    expect(b).toMatchObject({ temp: 21.5, current: 19.5 });
+  });
+  it("scale 1 is the default", async () => {
+    const b = await (await setup().req("/api/state")).json();
+    expect(b).toMatchObject({ temp: 22, current: 19 });
+  });
+  it("scale 10: /api/temp multiplies, validation stays in degrees", async () => {
+    const { req, sent } = setup({ envExtra: { TEMP_SCALE: "10" } });
+    expect((await req("/api/temp", { method: "POST", body: JSON.stringify({ temp: 21.5 }) })).status).toBe(200);
+    expect(sent).toEqual([[{ code: "temp_set", value: 215 }]]);
+    expect((await req("/api/temp", { method: "POST", body: JSON.stringify({ temp: 200 }) })).status).toBe(400);
+    expect(sent).toHaveLength(1);
+  });
+  it("scale 10: cron multiplies entry temp", async () => {
+    const { req, app, sent } = setup({ envExtra: { TEMP_SCALE: "10" } });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    await app.scheduled();
+    expect(sent).toEqual([[{ code: "switch", value: true }, { code: "temp_set", value: 240 }]]);
+  });
+  it("custom range validates /api/temp and entries", async () => {
+    const { req } = setup({ envExtra: { TEMP_MIN: "10", TEMP_MAX: "30" } });
+    expect((await req("/api/temp", { method: "POST", body: JSON.stringify({ temp: 8 }) })).status).toBe(400);
+    expect((await req("/api/temp", { method: "POST", body: JSON.stringify({ temp: 30 }) })).status).toBe(200);
+    expect((await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry({ action: { on: true, temp: 31 } })]) })).status).toBe(400);
+  });
+});
+
+describe("debug status", () => {
+  it("401 without auth", async () => {
+    expect((await setup().req("/api/debug/status", {}, false)).status).toBe(401);
+  });
+  it("returns raw status unscaled", async () => {
+    const r = await setup({ envExtra: { TEMP_SCALE: "10" } }).req("/api/debug/status");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual([{ code: "switch", value: true }, { code: "temp_set", value: 220 }]);
   });
 });
 
@@ -296,5 +357,87 @@ describe("cron", () => {
     state.now = T0 + 2 * 60000;
     await app.scheduled();
     expect(kv.m.has("timer")).toBe(true);
+  });
+});
+
+describe("cron issue", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const issueOf = async (req: ReturnType<typeof setup>["req"]) => (await (await req("/api/state")).json()).cronIssue;
+
+  it("failure past the retry window leaves a stored issue visible in /api/state", async () => {
+    const { req, app, state, kv } = setup({ failSend: true });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    for (let i = 0; i <= 6; i++) {
+      state.now = T0 + i * 60000;
+      await app.scheduled();
+    }
+    const issue = await issueOf(req);
+    expect(issue).toMatchObject({ entryId: "a", time: "07:00", on: true, temp: 24, message: "boom" });
+    expect(typeof issue.at).toBe("number");
+    expect(kv.m.has("cronIssue")).toBe(true);
+  });
+  it("later success of that entry clears it", async () => {
+    const { req, app, state, kv } = setup({ failSend: true });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    await app.scheduled();
+    expect(await issueOf(req)).not.toBeNull();
+    state.failSend = false;
+    state.now = T0 + 60000;
+    await app.scheduled();
+    expect(await issueOf(req)).toBeNull();
+    expect(kv.m.has("cronIssue")).toBe(false);
+  });
+  it("unchanged issue does not rewrite KV", async () => {
+    const { req, app, kv } = setup({ failSend: true });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+    await app.scheduled();
+    const put = vi.spyOn(kv, "put");
+    await app.scheduled();
+    expect(put.mock.calls.filter((c) => c[0] === "cronIssue")).toHaveLength(0);
+  });
+  it("deleting or disabling the entry clears it", async () => {
+    for (const next of [[], [entry({ enabled: false })]]) {
+      const { req, app, kv } = setup({ failSend: true });
+      await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry()]) });
+      await app.scheduled();
+      expect(kv.m.has("cronIssue")).toBe(true);
+      await req("/api/schedule", { method: "PUT", body: JSON.stringify(next) });
+      expect(await issueOf(req)).toBeNull();
+    }
+  });
+  it("a different entry succeeding does not clear it", async () => {
+    const { req, app, state } = setup({ failSend: true });
+    await req("/api/schedule", { method: "PUT", body: JSON.stringify([entry(), entry({ id: "b", time: "07:10" })]) });
+    await app.scheduled();
+    state.failSend = false;
+    state.now = T0 + 10 * 60000;
+    await app.scheduled();
+    expect((await issueOf(req)).entryId).toBe("a");
+  });
+});
+
+describe("client reuse", () => {
+  it("two requests through the default export request one token", async () => {
+    const worker = (await import("../src/index")).default;
+    let tokenCalls = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/token")) {
+        tokenCalls++;
+        return new Response(JSON.stringify({ success: true, result: { access_token: "T", expire_time: 7200 } }));
+      }
+      return new Response(JSON.stringify({ success: true, result: { online: true, status: [] } }));
+    });
+    const kv = makeKV();
+    const e = { KV: kv, APP_PASSWORD: PW, TUYA_CLIENT_ID: "reuse-id", TUYA_CLIENT_SECRET: "s", TUYA_DEVICE_ID: "d", DP_SWITCH: "switch", DP_TEMP_SET: "temp_set", TZ: "UTC" } as never;
+    const mk = () => new Request("https://x/api/state", { headers: { Authorization: `Bearer ${PW}` } });
+    await worker.fetch(mk(), e);
+    await worker.fetch(mk(), e);
+    vi.unstubAllGlobals();
+    expect(tokenCalls).toBe(1);
   });
 });

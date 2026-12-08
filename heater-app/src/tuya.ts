@@ -133,6 +133,14 @@ export class TuyaClient {
     return this.request("GET", `${this.devicePath}/status`);
   }
 
+  async getDevice(): Promise<{ online: boolean; status: { code: string; value: unknown }[] }> {
+    const r = await this.request<{ online?: boolean; status?: { code: string; value: unknown }[] }>(
+      "GET",
+      this.devicePath,
+    );
+    return { online: r?.online === true, status: Array.isArray(r?.status) ? r.status : [] };
+  }
+
   async sendCommands(cmds: { code: string; value: unknown }[]): Promise<void> {
     await this.request("POST", `${this.devicePath}/commands`, { commands: cmds });
   }

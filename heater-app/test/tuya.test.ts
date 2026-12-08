@@ -81,6 +81,19 @@ describe("TuyaClient", () => {
     expect(new TuyaError(1, "x")).toBeInstanceOf(Error);
   });
 
+  it("getDevice reads online and status in one call", async () => {
+    const result = { online: true, status: [{ code: "switch", value: true }] };
+    const { fn, calls } = fake([tokenResp(), { success: true, result }]);
+    const d = await new TuyaClient(env, fn).getDevice();
+    expect(d).toEqual(result);
+    expect(calls[1].url).toBe("https://openapi.tuyaeu.com/v1.0/devices/dev1");
+  });
+
+  it("getDevice defaults missing status to empty", async () => {
+    const { fn } = fake([tokenResp(), { success: true, result: { online: false } }]);
+    expect(await new TuyaClient(env, fn).getDevice()).toEqual({ online: false, status: [] });
+  });
+
   it("sendCommands posts body", async () => {
     const { fn, calls } = fake([tokenResp(), { success: true, result: true }]);
     const c = new TuyaClient(env, fn);

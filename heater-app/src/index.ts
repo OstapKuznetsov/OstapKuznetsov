@@ -1,6 +1,6 @@
 import { isAuthorized } from "./auth";
 import { dueActions, localParts, validateEntry, type Entry, type Timer } from "./schedule";
-import { Store, type KVLike } from "./store";
+import { Store, type CronIssue, type KVLike } from "./store";
 import { TuyaClient } from "./tuya";
 
 export interface Env {
@@ -12,9 +12,13 @@ export interface Env {
   DP_SWITCH: string;
   DP_TEMP_SET: string;
   TZ: string;
+  TEMP_SCALE?: string;
+  TEMP_MIN?: string;
+  TEMP_MAX?: string;
 }
 
 export interface TuyaClientLike {
+  getDevice(): Promise<{ online: boolean; status: { code: string; value: unknown }[] }>;
   getStatus(): Promise<{ code: string; value: unknown }[]>;
   getFunctions(): Promise<unknown>;
   sendCommands(cmds: { code: string; value: unknown }[]): Promise<void>;
@@ -24,11 +28,22 @@ export interface Deps {
   client: TuyaClientLike;
   kv: KVLike;
   now: () => number;
-  env: { APP_PASSWORD: string; DP_SWITCH: string; DP_TEMP_SET: string; TZ: string };
+  env: {
+    APP_PASSWORD: string;
+    DP_SWITCH: string;
+    DP_TEMP_SET: string;
+    TZ: string;
+    TEMP_SCALE?: string;
+    TEMP_MIN?: string;
+    TEMP_MAX?: string;
+  };
 }
 
-// Temperatures are treated as plain degrees (scale to be confirmed against the device).
-const RANGE = { min: 5, max: 35 };
+function numVar(v: string | undefined, fallback: number, positive = false): number {
+  if (v === undefined || v.trim() === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) && (!positive || n > 0) ? n : fallback;
+}
 const MINUTE = 60_000;
 const CATCH_UP_MINUTES = 5;
 const CURRENT_TEMP_CODE = "temp_current";
@@ -54,6 +69,11 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 export function createApp(deps: Deps) {
   const { client, now, env } = deps;
   const store = new Store(deps.kv);
+  // The API speaks degrees; the panel speaks degrees * TEMP_SCALE (1 or 10).
+  const scale = numVar(env.TEMP_SCALE, 1, true);
+  const RANGE = { min: numVar(env.TEMP_MIN, 5), max: numVar(env.TEMP_MAX, 35) };
+  const toDevice = (deg: number) => Math.round(deg * scale);
+  const fromDevice = (v: number) => Math.round((v / scale) * 2) / 2;
 
   async function send(cmds: { code: string; value: unknown }[]): Promise<Response> {
     try {
@@ -67,20 +87,31 @@ export function createApp(deps: Deps) {
   async function route(request: Request, path: string): Promise<Response> {
     const m = request.method;
     if (path === "/api/state" && m === "GET") {
+      const cronIssue = await store.getCronIssue();
+      const base = { min: RANGE.min, max: RANGE.max, cronIssue };
       try {
-        const status = await client.getStatus();
-        const get = (code: string) => status.find((s) => s.code === code)?.value;
+        const dev = await client.getDevice();
+        if (!dev.online) return json({ on: false, temp: 0, online: false, offline: true, ...base });
+        const get = (code: string) => dev.status.find((s) => s.code === code)?.value;
         const on = get(env.DP_SWITCH);
         const temp = get(env.DP_TEMP_SET);
         const current = get(CURRENT_TEMP_CODE);
         return json({
           on: on === true,
-          temp: typeof temp === "number" ? temp : 0,
-          ...(typeof current === "number" ? { current } : {}),
+          temp: typeof temp === "number" ? fromDevice(temp) : 0,
+          ...(typeof current === "number" ? { current: fromDevice(current) } : {}),
           online: true,
+          ...base,
         });
-      } catch {
-        return json({ on: false, temp: 0, online: false });
+      } catch (e) {
+        return json({ on: false, temp: 0, online: false, error: e instanceof Error ? e.message : String(e), ...base });
+      }
+    }
+    if (path === "/api/debug/status" && m === "GET") {
+      try {
+        return json(await client.getStatus());
+      } catch (e) {
+        return err(502, `could not read device status: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     if (path === "/api/debug/functions" && m === "GET") {
@@ -100,7 +131,7 @@ export function createApp(deps: Deps) {
       const t = b.temp;
       if (typeof t !== "number" || !Number.isFinite(t) || t < RANGE.min || t > RANGE.max)
         return err(400, `temp must be a number in ${RANGE.min}..${RANGE.max}`);
-      return send([{ code: env.DP_TEMP_SET, value: t }]);
+      return send([{ code: env.DP_TEMP_SET, value: toDevice(t) }]);
     }
     if (path === "/api/schedule" && m === "GET") return json(await store.getEntries());
     if (path === "/api/schedule" && m === "PUT") {
@@ -119,6 +150,8 @@ export function createApp(deps: Deps) {
       }
       if (new Set(entries.map((e) => e.id)).size !== entries.length) return err(400, "entry ids must be unique");
       await store.putEntries(entries);
+      const issue = await store.getCronIssue();
+      if (issue && !entries.some((e) => e.id === issue.entryId && e.enabled)) await store.putCronIssue(null);
       return json(entries);
     }
     if (path === "/api/timer" && m === "GET") return json(await store.getTimer());
@@ -157,6 +190,9 @@ export function createApp(deps: Deps) {
     const lastRun = await store.getLastRun();
     const ids = new Set(entries.map((e) => e.id));
     const before = JSON.stringify(lastRun);
+    let issue = await store.getCronIssue();
+    const issueBefore = JSON.stringify(issue);
+    if (issue && !entries.some((e) => e.id === issue!.entryId && e.enabled)) issue = null;
     for (const id of Object.keys(lastRun)) if (!ids.has(id)) delete lastRun[id];
 
     const minuteStart = nowMs - (nowMs % MINUTE);
@@ -166,16 +202,25 @@ export function createApp(deps: Deps) {
       const { actions, timerFired } = dueActions(ts, env.TZ, entries, i === 0 ? timer : null, lastRun);
       for (const a of actions) {
         const cmds: { code: string; value: unknown }[] = [{ code: env.DP_SWITCH, value: a.on }];
-        if (a.temp !== undefined) cmds.push({ code: env.DP_TEMP_SET, value: a.temp });
+        if (a.temp !== undefined) cmds.push({ code: env.DP_TEMP_SET, value: toDevice(a.temp) });
         try {
           await client.sendCommands(cmds);
         } catch (e) {
           // Device unreachable: stop here so newer minutes never overtake an unapplied older one.
           console.error(`cron: command for entry ${a.id} failed`, e);
           failed = true;
+          issue = {
+            at: nowMs,
+            entryId: a.id,
+            time: entries.find((x) => x.id === a.id)?.time ?? "",
+            on: a.on,
+            ...(a.temp !== undefined ? { temp: a.temp } : {}),
+            message: e instanceof Error ? e.message : String(e),
+          } satisfies CronIssue;
           break;
         }
         lastRun[a.id] = localKey(ts, env.TZ);
+        if (issue && issue.entryId === a.id) issue = null;
       }
       if (failed) break;
       if (timerFired && timer) {
@@ -192,6 +237,7 @@ export function createApp(deps: Deps) {
       }
     }
     if (JSON.stringify(lastRun) !== before) await store.putLastRun(lastRun);
+    if (JSON.stringify(issue) !== issueBefore) await store.putCronIssue(issue);
   }
 
   return { fetch, scheduled };
@@ -201,9 +247,18 @@ function localKey(ts: number, tz: string): string {
   return localParts(ts, tz).key;
 }
 
+// Module-scope cache so a warm isolate reuses the Tuya access token across requests and cron runs.
+let cached: { key: string; client: TuyaClient } | null = null;
+
+function clientFor(env: Env): TuyaClient {
+  const key = `${env.TUYA_CLIENT_ID}\n${env.TUYA_CLIENT_SECRET}\n${env.TUYA_DEVICE_ID}`;
+  if (!cached || cached.key !== key) cached = { key, client: new TuyaClient(env) };
+  return cached.client;
+}
+
 function fromEnv(env: Env) {
   return createApp({
-    client: new TuyaClient(env),
+    client: clientFor(env),
     kv: env.KV,
     now: () => Date.now(),
     env,

@@ -1,5 +1,7 @@
 import type { Entry, Timer } from "./schedule";
 
+export type CronIssue = { at: number; entryId: string; time: string; on: boolean; temp?: number; message: string };
+
 export interface KVLike {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
@@ -37,5 +39,12 @@ export class Store {
   }
   putLastRun(lastRun: Record<string, string>): Promise<void> {
     return this.kv.put("lastRun", JSON.stringify(lastRun));
+  }
+  getCronIssue(): Promise<CronIssue | null> {
+    return readJson<CronIssue | null>(this.kv, "cronIssue", null);
+  }
+  async putCronIssue(issue: CronIssue | null): Promise<void> {
+    if (issue === null) await this.kv.delete("cronIssue");
+    else await this.kv.put("cronIssue", JSON.stringify(issue));
   }
 }
