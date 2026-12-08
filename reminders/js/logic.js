@@ -1,6 +1,27 @@
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+const DEFAULT_TIME = '09:00';
+
+export function normalizeTime(t) {
+  return typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : null;
+}
+
+export function fireAt(r, defaultTime = DEFAULT_TIME) {
+  if (!r.date) return null;
+  const [y, m, d] = r.date.split('-').map(Number);
+  const [hh, mm] = (normalizeTime(r.time) || defaultTime).split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm).getTime();
+}
+
+export function syncItems(list, now, defaultTime = DEFAULT_TIME) {
+  return list
+    .filter((r) => !r.done && r.date)
+    .map((r) => ({ id: r.id, text: r.text, fireAt: fireAt(r, defaultTime) }))
+    .filter((x) => x.fireAt > now)
+    .sort((a, b) => a.fireAt - b.fireAt);
+}
+
 export function todayStr(now) {
   return fmt(now);
 }
@@ -23,7 +44,10 @@ export function bucketOf(r, now) {
 export function groupReminders(list, now) {
   const g = { overdue: [], today: [], tomorrow: [], later: [], nodate: [], done: [] };
   for (const r of list) g[bucketOf(r, now)].push(r);
-  const byDate = (a, b) => (a.date || '').localeCompare(b.date || '') || a.createdAt - b.createdAt;
+  const byDate = (a, b) =>
+    (a.date || '').localeCompare(b.date || '') ||
+    (a.time || DEFAULT_TIME).localeCompare(b.time || DEFAULT_TIME) ||
+    a.createdAt - b.createdAt;
   for (const k of ['overdue', 'today', 'tomorrow', 'later']) g[k].sort(byDate);
   g.nodate.sort((a, b) => a.createdAt - b.createdAt);
   g.done.sort((a, b) => b.createdAt - a.createdAt);
@@ -34,14 +58,20 @@ export function badgeCount(list, now) {
   return list.filter((r) => ['overdue', 'today'].includes(bucketOf(r, now))).length;
 }
 
-export function createReminder({ text, date }, id, now) {
+export function createReminder({ text, date, time }, id, now) {
   const t = (text || '').trim();
   if (!t) return null;
-  return { id, text: t, date: date || null, done: false, createdAt: now };
+  const d = date || null;
+  return { id, text: t, date: d, time: d ? normalizeTime(time) : null, done: false, createdAt: now };
 }
 
 export const updateReminder = (list, id, patch) =>
-  list.map((r) => (r.id === id ? { ...r, ...patch } : r));
+  list.map((r) => {
+    if (r.id !== id) return r;
+    const n = { ...r, ...patch };
+    n.time = n.date ? normalizeTime(n.time) : null;
+    return n;
+  });
 
 export const toggleDone = (list, id) =>
   list.map((r) => (r.id === id ? { ...r, done: !r.done } : r));
