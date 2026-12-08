@@ -88,3 +88,71 @@ export async function sendPush(sub, payload, vapid) {
   });
   return { status: res.status };
 }
+
+// ---------- HTTP и cron ----------
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+const json = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+const devKey = (id) => `dev:${id}`;
+
+async function readJson(request) {
+  try { return await request.json(); } catch { return null; }
+}
+
+async function handleFetch(request, env) {
+  const { pathname } = new URL(request.url);
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (request.method === 'GET' && pathname === '/vapid') return json({ publicKey: env.VAPID_PUBLIC });
+  if (request.method === 'GET' && pathname === '/health') return json({ ok: true });
+  if (request.method === 'POST' && pathname === '/sync') {
+    const v = validateSync(await readJson(request));
+    if (!v) return json({ error: 'bad request' }, 400);
+    const existing = JSON.parse((await env.KV.get(devKey(v.deviceId))) || 'null');
+    await env.KV.put(devKey(v.deviceId), JSON.stringify(mergeSync(existing, v)));
+    return json({ ok: true });
+  }
+  if (request.method === 'POST' && pathname === '/unsubscribe') {
+    const b = await readJson(request);
+    if (b && typeof b.deviceId === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(b.deviceId)) await env.KV.delete(devKey(b.deviceId));
+    return json({ ok: true });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+async function handleScheduled(env) {
+  const vapid = { publicKey: env.VAPID_PUBLIC, privateJwk: JSON.parse(env.VAPID_PRIVATE_JWK), subject: env.VAPID_SUBJECT };
+  const now = Date.now();
+  let cursor;
+  do {
+    const page = await env.KV.list({ prefix: 'dev:', cursor });
+    for (const { name } of page.keys) {
+      try {
+        const device = JSON.parse((await env.KV.get(name)) || 'null');
+        if (!device || !device.sub) continue;
+        let changed = false;
+        for (const due of selectDue(device, now)) {
+          const { status } = await sendPush(device.sub, { title: 'Напоминание', body: due.text, tag: due.id }, vapid);
+          if (status === 404 || status === 410) { await env.KV.delete(name); changed = false; break; }
+          if (status >= 200 && status < 300) { device.sent.push(due.key); changed = true; }
+        }
+        if (changed) await env.KV.put(name, JSON.stringify(device));
+      } catch {
+        /* сбой одного устройства не должен мешать остальным */
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+}
+
+export default {
+  fetch: (request, env) => handleFetch(request, env),
+  scheduled: (event, env, ctx) => {
+    const p = handleScheduled(env);
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+    return p;
+  },
+};

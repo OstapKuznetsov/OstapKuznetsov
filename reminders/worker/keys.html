@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ключи для уведомлений</title>
+<style>
+body{background:#000;color:#ececec;font:17px/1.4 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 16px}
+button{font:inherit;background:#f5a524;color:#000;border:0;border-radius:12px;padding:12px 18px;font-weight:700}
+textarea{width:100%;background:#111;color:#ececec;border:1px solid #222;border-radius:10px;padding:10px;font:13px monospace;margin:6px 0 14px}
+small{color:#8a8a8a}
+</style>
+</head>
+<body>
+<h1>Ключи для уведомлений</h1>
+<p><small>Ключи создаются прямо в вашем браузере и никуда не отправляются. Закрытый ключ никому не показывайте.</small></p>
+<button id="go">Создать ключи</button>
+<div id="out" hidden>
+  <p>VAPID_PUBLIC (обычное значение)</p><textarea id="pub" rows="2" readonly></textarea>
+  <p>VAPID_PRIVATE_JWK (секрет)</p><textarea id="priv" rows="6" readonly></textarea>
+</div>
+<script>
+document.getElementById('go').onclick = async () => {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const b64u = btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  document.getElementById('pub').value = b64u;
+  document.getElementById('priv').value = JSON.stringify(await crypto.subtle.exportKey('jwk', kp.privateKey));
+  document.getElementById('out').hidden = false;
+};
+</script>
+</body>
+</html>
