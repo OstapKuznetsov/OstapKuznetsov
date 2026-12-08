@@ -1,6 +1,6 @@
 import { load, save } from './store.js';
 import { isSupported, listen } from './voice.js';
-import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr } from './logic.js';
+import { groupReminders, createReminder, updateReminder, toggleDone, removeReminder, insertReminder, addDays, todayStr, badgeCount } from './logic.js';
 
 const TITLES = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', later: 'Позже', nodate: 'Без даты', done: 'Выполнено' };
 const ORDER = ['overdue', 'today', 'tomorrow', 'later', 'nodate', 'done'];
@@ -13,7 +13,14 @@ const fmtDate = (s) => {
   return new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 };
 
+function updateBadge() {
+  if (!('setAppBadge' in navigator)) return;
+  const n = badgeCount(state.list, new Date());
+  (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}
+
 export function render() {
+  updateBadge();
   const g = groupReminders(state.list, new Date());
   $list.replaceChildren();
   if (!state.list.length) {
@@ -158,3 +165,5 @@ $('btnClose').addEventListener('click', stopVoice);
 $('form').addEventListener('submit', stopVoice);
 
 render();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
