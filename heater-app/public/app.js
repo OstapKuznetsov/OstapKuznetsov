@@ -2,6 +2,7 @@
   "use strict";
   var KEY = "heater-password";
   var MIN = 5, MAX = 35, STEP = 0.5;
+  var HM = function (ms) { var d = new Date(ms); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
   // Display order Monday first; values 0=Sunday..6=Saturday.
   var DAYS = [[1, "Пн"], [2, "Вт"], [3, "Ср"], [4, "Чт"], [5, "Пт"], [6, "Сб"], [0, "Вс"]];
   var $ = function (id) { return document.getElementById(id); };
@@ -27,6 +28,17 @@
   function showApp() { $("login").hidden = true; $("app").hidden = false; }
   function setError(msg) { $("error").textContent = msg || ""; }
 
+  // Server errors in Russian; keeps the detail after the colon when there is one.
+  function describeError(status, detail) {
+    detail = typeof detail === "string" ? detail : "";
+    var i = detail.indexOf(": ");
+    var tail = i >= 0 ? detail.slice(i + 2) : detail;
+    if (status === 502) return "Панель не ответила" + (tail ? ": " + tail : "");
+    if (status === 500) return "Ошибка сервера";
+    if (status === 400) return "Неверные данные" + (tail ? ": " + tail : "");
+    return detail || ("Ошибка " + status);
+  }
+
   function api(method, path, body) {
     var opts = { method: method, headers: { Authorization: "Bearer " + password() } };
     if (body !== undefined) {
@@ -36,7 +48,7 @@
     return fetch(path, opts).then(function (r) {
       if (r.status === 401) { showLogin("Неверный пароль"); throw new Error("unauthorized"); }
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) throw new Error(data.error || ("Ошибка " + r.status));
+        if (!r.ok) throw new Error(describeError(r.status, data.error));
         return data;
       });
     });
@@ -51,15 +63,24 @@
 
   function fmt(n) { return (Math.round(n * 2) / 2).toFixed(1).replace(".", ",") + "°"; }
 
+  function renderCronIssue() {
+    var c = state.cronIssue, el = $("cron-issue");
+    if (!c) { el.hidden = true; el.textContent = ""; return; }
+    el.textContent = c.time + " " + (c.on ? "Включить" : "Выключить") + " не выполнено: " + c.message +
+      " (последняя попытка " + HM(c.at) + ")";
+    el.hidden = false;
+  }
+
   function renderState() {
     var el = $("state");
     if (!state.online) {
-      el.textContent = "Нет связи с панелью";
+      el.textContent = state.offline ? "Панель не в сети" : "Ошибка Tuya: " + (state.error || "неизвестная ошибка");
       el.className = "state";
     } else {
       el.textContent = state.on ? "Включено" : "Выключено";
       el.className = "state" + (state.on ? " on" : "");
     }
+    renderCronIssue();
     $("current").textContent = typeof state.current === "number" ? fmt(state.current) : "–";
     var t = pendingTemp !== null ? pendingTemp : state.temp;
     $("target").textContent = t ? fmt(t) : "–";
@@ -71,6 +92,9 @@
   function loadState() {
     return guard(api("GET", "/api/state").then(function (s) {
       state = s;
+      if (typeof s.min === "number") MIN = s.min;
+      if (typeof s.max === "number") MAX = s.max;
+      setError("");
       renderState();
     }));
   }
@@ -79,6 +103,7 @@
     var next = !state.on;
     guard(api("POST", "/api/power", { on: next }).then(function () {
       state.on = next;
+      setError("");
       renderState();
     }));
   });
@@ -93,6 +118,7 @@
       guard(api("POST", "/api/temp", { temp: t }).then(function () {
         state.temp = t;
         if (pendingTemp === t) pendingTemp = null;
+        setError("");
         renderState();
       }, function (e) { pendingTemp = null; renderState(); throw e; }));
     }, 600);
@@ -115,7 +141,7 @@
     }
   }
   function loadTimer() {
-    return guard(api("GET", "/api/timer").then(function (t) { timer = t; renderTimer(); }));
+    return guard(api("GET", "/api/timer").then(function (t) { timer = t; setError(""); renderTimer(); }));
   }
   function setTimer(on) {
     var minutes = Number($("timer-minutes").value);
@@ -127,7 +153,7 @@
   $("timer-on").addEventListener("click", function () { setTimer(true); });
   $("timer-off").addEventListener("click", function () { setTimer(false); });
   $("timer-cancel").addEventListener("click", function () {
-    guard(api("DELETE", "/api/timer").then(function () { timer = null; renderTimer(); }));
+    guard(api("DELETE", "/api/timer").then(function () { timer = null; setError(""); renderTimer(); }));
   });
 
   // Schedule
@@ -186,7 +212,7 @@
   }
   function loadSchedule() {
     return api("GET", "/api/schedule").then(function (l) {
-      entries = l; scheduleLoaded = true; renderSchedule();
+      entries = l; scheduleLoaded = true; setError(""); renderSchedule();
     }).catch(function (e) {
       if (e.message === "unauthorized") return;
       scheduleLoaded = false; renderSchedule();
@@ -243,7 +269,7 @@
     var tv = $("add-temp").value.trim().replace(",", ".");
     if (addOn && tv !== "") {
       var t = Number(tv);
-      if (!(t >= MIN && t <= MAX)) { setError("Температура: от 5 до 35"); return; }
+      if (!(t >= MIN && t <= MAX)) { setError("Температура: от " + MIN + " до " + MAX); return; }
       action.temp = Math.round(t * 2) / 2;
     }
     var id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
@@ -273,7 +299,7 @@
 
   buildDays();
   start();
-  setInterval(function () { if ($("app").hidden) return; if (pendingTemp === null) loadState(); if (!scheduleLoaded) loadSchedule(); }, 15000);
+  setInterval(function () { if ($("app").hidden) return; if (pendingTemp === null) loadState(); loadTimer(); if (!scheduleLoaded) loadSchedule(); }, 15000);
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && !$("app").hidden) { loadState(); loadTimer(); loadSchedule(); }
   });
