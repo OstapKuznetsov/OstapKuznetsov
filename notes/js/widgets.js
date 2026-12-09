@@ -344,8 +344,24 @@ const Widgets = (() => {
       const alts = [...new Set((j.matches || []).map((m) => m.translation).filter((x) => x && x.toLowerCase() !== t.toLowerCase()))];
       return { text: t, alts: alts.slice(0, 6) };
     }
+    async function viaLingva(q, from, to) {
+      const r = await fetch(`https://lingva.ml/api/v1/${from}/${to}/${encodeURIComponent(q)}`);
+      if (!r.ok) throw new Error('lingva ' + r.status);
+      const j = await r.json();
+      if (!j.translation) throw new Error('empty');
+      return { text: j.translation, alts: [] };
+    }
+    const memo = new Map();   // the same text is not asked for twice
     async function translate(q, from, to) {
-      try { return await viaGoogle(q, from, to); } catch (e) { return await viaMyMemory(q, from, to); }
+      const key = from + '|' + to + '|' + q;
+      if (memo.has(key)) return memo.get(key);
+      let res = null, err = null;
+      for (const svc of [viaGoogle, viaLingva, viaMyMemory]) {
+        try { res = await svc(q, from, to); break; } catch (e) { err = e; }
+      }
+      if (!res) throw err || new Error('translate failed');
+      memo.set(key, res);
+      return res;
     }
     function speak(text, lang) {
       try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(lang); u.rate = 0.9; speechSynthesis.speak(u); } catch (e) { /* no speech */ }
