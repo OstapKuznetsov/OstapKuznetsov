@@ -52,6 +52,7 @@ const ICONS = (() => {
     calc: I('<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7.5h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>'),
     timer: I('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4.2l2.6 1.6M9.5 3h5M12 3v3"/>'),
     cover: I('<rect x="3" y="6" width="18" height="12" rx="2.2" fill="currentColor" fill-opacity=".18"/><path d="M8.5 10.2a3.4 3.4 0 0 1 6.4 1.2c0 1.6-2.2 2-2.2 3.2M12.7 16.6h.01"/>'),
+    translate: I('<path d="M4 5h9M8.5 3v2M6 5c.5 3.5 2.6 6 5.5 7.5M11.5 5c-.5 3.4-3 6.4-6.8 8M13 20l4-9 4 9M14.5 17h5"/>'),
     sticker: I('<path d="M20 12.5V5a1.5 1.5 0 0 0-1.5-1.5h-13A1.5 1.5 0 0 0 4 5v14a1.5 1.5 0 0 0 1.5 1.5H12z"/><path d="M12 20.5V14a1.5 1.5 0 0 1 1.5-1.5H20"/><path d="M8.5 9.5h.01M14.5 9.5h.01"/><path d="M8.5 14q1.4 1.6 3 1.6"/>'),
     crop: I('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>'),
     file: I('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
