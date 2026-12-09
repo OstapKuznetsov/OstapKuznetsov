@@ -311,6 +311,146 @@ const Widgets = (() => {
     return { toggle, attach, hide, get on() { return !!p && !p.hidden; } };
   })();
 
-  function closeAll() { ruler.hide(); calc.hide(); clock.hide(); }
-  return { ruler, calc, clock, closeAll, CM };
+  // ======================= translator =======================
+  // Words and sentences are translated online (Google's public endpoint first,
+  // MyMemory as a back-up). Only the typed text and the language pair are sent.
+  const translator = (() => {
+    const LANGS = [['pl', 'Polski', 'pl-PL'], ['en', 'Angielski', 'en-GB'], ['ru', 'Rosyjski', 'ru-RU'], ['uk', 'Ukraiński', 'uk-UA'], ['de', 'Niemiecki', 'de-DE'], ['fr', 'Francuski', 'fr-FR'], ['es', 'Hiszpański', 'es-ES'], ['it', 'Włoski', 'it-IT']];
+    const KEY = 'zeszyt-translate', HKEY = 'zeszyt-words';
+    const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+    let pair = load(KEY, { from: 'en', to: 'pl' });
+    let hist = load(HKEY, []);
+    let p = null, inp, outEl, altEl, histEl, statEl, selF, selT, token = 0, timer = 0, last = null;
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const langName = (c) => (LANGS.find((l) => l[0] === c) || [c, c])[1];
+    const speechLang = (c) => (LANGS.find((l) => l[0] === c) || [0, 0, c])[2];
+
+    async function viaGoogle(q, from, to) {
+      const r = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&dt=bd&q=${encodeURIComponent(q)}`);
+      if (!r.ok) throw new Error('google ' + r.status);
+      const j = await r.json();
+      const main = (j[0] || []).map((x) => x[0]).filter(Boolean).join('');
+      if (!main) throw new Error('empty');
+      const alts = [];
+      (j[1] || []).forEach((g) => (g[2] || []).forEach((w) => { if (w[0] && w[0].toLowerCase() !== main.toLowerCase() && !alts.includes(w[0])) alts.push(w[0]); }));
+      return { text: main, alts: alts.slice(0, 8) };
+    }
+    async function viaMyMemory(q, from, to) {
+      const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${from}|${to}`);
+      if (!r.ok) throw new Error('mymemory ' + r.status);
+      const j = await r.json();
+      const t = j.responseData && j.responseData.translatedText;
+      if (!t || /MYMEMORY WARNING/i.test(t)) throw new Error('quota');
+      const alts = [...new Set((j.matches || []).map((m) => m.translation).filter((x) => x && x.toLowerCase() !== t.toLowerCase()))];
+      return { text: t, alts: alts.slice(0, 6) };
+    }
+    async function viaLingva(q, from, to) {
+      const r = await fetch(`https://lingva.ml/api/v1/${from}/${to}/${encodeURIComponent(q)}`);
+      if (!r.ok) throw new Error('lingva ' + r.status);
+      const j = await r.json();
+      if (!j.translation) throw new Error('empty');
+      return { text: j.translation, alts: [] };
+    }
+    const memo = new Map();   // the same text is not asked for twice
+    async function translate(q, from, to) {
+      const key = from + '|' + to + '|' + q;
+      if (memo.has(key)) return memo.get(key);
+      let res = null, err = null;
+      for (const svc of [viaGoogle, viaLingva, viaMyMemory]) {
+        try { res = await svc(q, from, to); break; } catch (e) { err = e; }
+      }
+      if (!res) throw err || new Error('translate failed');
+      memo.set(key, res);
+      return res;
+    }
+    function speak(text, lang) {
+      try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(lang); u.rate = 0.9; speechSynthesis.speak(u); } catch (e) { /* no speech */ }
+    }
+    function savePair() { localStorage.setItem(KEY, JSON.stringify(pair)); }
+    function addHist(src, dst) {
+      hist = hist.filter((h) => !(h.src === src && h.from === pair.from && h.to === pair.to));
+      hist.unshift({ src, dst, from: pair.from, to: pair.to }); hist = hist.slice(0, 40);
+      localStorage.setItem(HKEY, JSON.stringify(hist)); renderHist();
+    }
+    function insert(text) { if (Widgets.onInsertText) Widgets.onInsertText(text); }
+    function renderHist() {
+      histEl.innerHTML = '';
+      if (!hist.length) { histEl.innerHTML = '<div class="tr-empty">Tu pojawią się ostatnie tłumaczenia.</div>'; return; }
+      const head = document.createElement('div'); head.className = 'tr-hhead';
+      head.innerHTML = '<span>Ostatnie</span><button class="tr-link">Wyczyść</button>';
+      head.querySelector('button').onclick = () => { hist = []; localStorage.removeItem(HKEY); renderHist(); };
+      histEl.appendChild(head);
+      hist.slice(0, 12).forEach((h) => {
+        const row = document.createElement('div'); row.className = 'tr-h';
+        row.innerHTML = `<button class="tr-hmain"><b>${esc(h.src)}</b><span>${esc(h.dst)}</span></button><button class="tr-ins" title="Wstaw na stronę" aria-label="Wstaw na stronę">+</button>`;
+        row.querySelector('.tr-hmain').onclick = () => { pair = { from: h.from, to: h.to }; savePair(); selF.value = pair.from; selT.value = pair.to; inp.value = h.src; run(true); };
+        row.querySelector('.tr-ins').onclick = () => insert(`${h.src} — ${h.dst}`);
+        histEl.appendChild(row);
+      });
+    }
+    async function run(now) {
+      clearTimeout(timer);
+      const q = inp.value.trim();
+      if (!q) { outEl.innerHTML = ''; altEl.innerHTML = ''; statEl.textContent = ''; last = null; return; }
+      const go = async () => {
+        const my = ++token;
+        statEl.textContent = 'Tłumaczę…';
+        try {
+          const r = await translate(q, pair.from, pair.to);
+          if (my !== token) return;
+          last = { src: q, dst: r.text };
+          statEl.textContent = '';
+          outEl.innerHTML = `<div class="tr-dst">${esc(r.text)}</div><div class="tr-acts"><button data-a="say-dst">🔊 ${esc(langName(pair.to))}</button><button data-a="say-src">🔊 ${esc(langName(pair.from))}</button><button data-a="copy">Kopiuj</button><button data-a="ins" class="tr-main">Wstaw na stronę</button></div>`;
+          outEl.querySelector('[data-a=say-dst]').onclick = () => speak(r.text, pair.to);
+          outEl.querySelector('[data-a=say-src]').onclick = () => speak(q, pair.from);
+          outEl.querySelector('[data-a=copy]').onclick = async () => { try { await navigator.clipboard.writeText(r.text); statEl.textContent = 'Skopiowano'; } catch (e) { statEl.textContent = 'Nie można skopiować'; } };
+          outEl.querySelector('[data-a=ins]').onclick = () => { insert(`${q} — ${r.text}`); addHist(q, r.text); };
+          altEl.innerHTML = r.alts.length ? '<div class="tr-lab">Inne znaczenia</div>' : '';
+          r.alts.forEach((w) => { const b = document.createElement('button'); b.className = 'tr-chip'; b.textContent = w; b.onclick = () => insert(`${q} — ${w}`); altEl.appendChild(b); });
+          addHist(q, r.text);
+        } catch (e) {
+          if (my !== token) return;
+          outEl.innerHTML = ''; altEl.innerHTML = '';
+          statEl.textContent = navigator.onLine === false ? 'Brak internetu — tłumacz potrzebuje połączenia.' : 'Nie udało się przetłumaczyć. Spróbuj za chwilę.';
+        }
+      };
+      if (now) go(); else timer = setTimeout(go, 650);
+    }
+    function build() {
+      const body = document.createElement('div'); body.className = 'tr-body';
+      const opts = LANGS.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+      body.innerHTML = `<div class="tr-langs"><select class="tr-from">${opts}</select><button class="tr-swap" aria-label="Zamień języki">⇄</button><select class="tr-to">${opts}</select></div>
+        <textarea class="tr-in" rows="2" placeholder="Wpisz słowo lub zdanie" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <div class="tr-go"><button class="primary tr-do">Tłumacz</button><span class="tr-stat"></span></div>
+        <div class="tr-out"></div><div class="tr-alt"></div><div class="tr-hist"></div>`;
+      inp = body.querySelector('.tr-in'); outEl = body.querySelector('.tr-out'); altEl = body.querySelector('.tr-alt'); histEl = body.querySelector('.tr-hist'); statEl = body.querySelector('.tr-stat');
+      selF = body.querySelector('.tr-from'); selT = body.querySelector('.tr-to');
+      selF.value = pair.from; selT.value = pair.to;
+      const changed = () => { pair = { from: selF.value, to: selT.value }; savePair(); run(true); };
+      selF.onchange = changed; selT.onchange = changed;
+      body.querySelector('.tr-swap').onclick = () => {
+        pair = { from: pair.to, to: pair.from }; savePair(); selF.value = pair.from; selT.value = pair.to;
+        if (last) inp.value = last.dst;
+        run(true);
+      };
+      inp.addEventListener('input', () => run(false));
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(true); } });
+      body.querySelector('.tr-do').onclick = () => run(true);
+      p = panel('tr', 'Tłumacz', body);
+      p.style.left = '12px'; p.style.top = '84px';
+      renderHist();
+    }
+    function toggle() {
+      if (!p) build();
+      p.hidden = !p.hidden;
+      if (!p.hidden) setTimeout(() => inp.focus(), 50);
+      return !p.hidden;
+    }
+    function hide() { if (p) p.hidden = true; }
+    return { toggle, hide, get on() { return !!p && !p.hidden; } };
+  })();
+
+  function closeAll() { ruler.hide(); calc.hide(); clock.hide(); translator.hide(); }
+  const api = { ruler, calc, clock, translator, closeAll, CM, onInsertText: null };
+  return api;
 })();

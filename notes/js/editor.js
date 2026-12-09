@@ -40,7 +40,7 @@ const Editor = (() => {
   const TOOLS = [
     ['pen', 'pen', 'Pióro (P)'], ['hl', 'highlighter', 'Zakreślacz (H)'], ['eraser', 'eraser', 'Gumka (E)'], ['lasso', 'lasso', 'Lasso (L)'],
     ['shape', 'shapes', 'Kształty (S)'], ['text', 'text', 'Tekst (T)'], '-', ['image', 'image', 'Wstaw obraz'], ['sticker', 'sticker', 'Naklejki'], ['laser', 'laser', 'Wskaźnik laserowy (K)'],
-    '-', ['ruler', 'ruler', 'Linijka'], ['cover', 'cover', 'Zasłona: zakryj i ucz się'], ['calc', 'calc', 'Kalkulator'], ['timer', 'timer', 'Zegar i minutnik'],
+    '-', ['ruler', 'ruler', 'Linijka'], ['cover', 'cover', 'Zasłona: zakryj i ucz się'], ['calc', 'calc', 'Kalkulator'], ['timer', 'timer', 'Zegar i minutnik'], ['translate', 'translate', 'Tłumacz'],
   ];
 
   const top = (i) => i * (PH + GAP);
@@ -1212,6 +1212,23 @@ const Editor = (() => {
   }
 
   // a sticker goes in the middle of what you see, selected so you can move or resize it
+  // a text line (e.g. "dog — pies" from the translator) placed in the middle of the screen
+  function insertTextItem(text) {
+    commitText(); clearSel();
+    if (!nb || !pages.length) return;
+    const pi = currentPage(), ty = top(pi), size = O.text.size;
+    const w = 420;
+    const x = clamp(v.x + vp.clientWidth / v.z / 2 - w / 2, 20, PW - w - 20);
+    let y = clamp(v.y + vp.clientHeight / v.z / 2 - ty, 20, PH - 80);
+    // below a previous inserted line, so several words stack up neatly
+    while (pages[pi].items.some((o) => o.t === 'text' && Math.abs(o.x - x) < 6 && Math.abs(o.y - y) < size * 0.9) && y < PH - 100) y += size * 1.5;
+    const it = { t: 'text', id: uid(), x: r1(x), y: r1(y), w, text, size, c: O.text.c };
+    pushUndo(pi); pages[pi].items = [...pages[pi].items, it];
+    renderDom(pe[pi]); markDirty(pages[pi]);
+    UI.toast('Wstawiono na stronę', 1000);
+  }
+  Widgets.onInsertText = insertTextItem;
+
   async function insertSticker(src) {
     commitText(); clearSel();
     const im = await R.loadImg(src);
@@ -1308,7 +1325,7 @@ const Editor = (() => {
       if (t === '-') { box.appendChild(UI.h('<span class="sep"></span>')); return; }
       const [id, icon, title] = t;
       const b = UI.h(`<button class="tool" data-tool="${id}" title="${title}" aria-label="${title}">${ICON(icon)}<span class="tc"></span></button>`);
-      const widget = { ruler: Widgets.ruler, calc: Widgets.calc, timer: Widgets.clock }[id];
+      const widget = { ruler: Widgets.ruler, calc: Widgets.calc, timer: Widgets.clock, translate: Widgets.translator }[id];
       b.onclick = () => {
         if (widget) { const on = id === 'ruler' ? widget.toggle(vp) : widget.toggle(); b.classList.toggle('live', !!on); return; }
         if (id === 'image') $('fileImage').click(); else if (id === 'sticker') Stickers.open(insertSticker); else setTool(id, true);
