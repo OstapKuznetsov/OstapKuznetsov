@@ -271,9 +271,19 @@ const Library = (() => {
       <div class="set-row"><div>Kopia zapasowa<small>Zapisz wszystkie zeszyty w jednym pliku (np. w Plikach lub na iCloud Drive).</small></div><button class="ghost" id="sBackup">Zapisz</button></div>
       <div class="set-row"><div>Przywróć z kopii<small>Wczytaj plik kopii zapasowej. Istniejące zeszyty zostaną zachowane.</small></div><button class="ghost" id="sRestore">Wczytaj</button></div>
       <div class="set-row"><div>Instalacja na iPadzie<small>${App.isStandalone() ? 'Aplikacja jest zainstalowana ✓' : 'Safari → Udostępnij → Do ekranu początkowego'}. Zainstalowana aplikacja działa offline i nigdy nie wygasa — nie trzeba jej przeinstalowywać co 7 dni.</small></div></div>
+      <div class="set-row"><div>Wersja aplikacji<small id="sVer">Sprawdzanie…</small></div><button class="ghost" id="sUpd">Sprawdź aktualizacje</button></div>
       <div class="set-row"><div>Dane<small>Notatki są przechowywane tylko na tym urządzeniu${persisted ? ' (pamięć trwała włączona)' : ''}. Rób czasem kopię zapasową.</small></div></div>
     </div>`);
     body.querySelector('#sPen').onclick = (e) => { App.settings.penOnly = !App.settings.penOnly; e.currentTarget.classList.toggle('on', App.settings.penOnly); App.saveSettings(); };
+    if (App.version) App.version().then((v) => { body.querySelector('#sVer').textContent = v ? 'Zainstalowana wersja: ' + v.slice(7) : 'Brak informacji o wersji'; });
+    else body.querySelector('#sVer').textContent = 'Tryb bez offline';
+    body.querySelector('#sUpd').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Sprawdzam…';
+      const r = App.checkUpdate ? await App.checkUpdate() : 'unsupported';
+      b.disabled = false; b.textContent = 'Sprawdź aktualizacje';
+      UI.toast({ current: 'Masz najnowszą wersję', updated: 'Zaktualizowano — uruchom aplikację ponownie', offline: 'Brak internetu', error: 'Nie udało się sprawdzić — spróbuj za chwilę', unsupported: 'Aktualizacje niedostępne w tym trybie' }[r] || 'Gotowe', 2600);
+      if (r === 'updated') { const v = await App.version(); body.querySelector('#sVer').textContent = 'Zainstalowana wersja: ' + v.slice(7); }
+    };
     body.querySelector('#sBackup').onclick = exportBackup;
     body.querySelector('#sRestore').onclick = () => $('fileBackup').click();
     UI.modal({ title: 'Ustawienia', body, wide: true });
