@@ -24,7 +24,28 @@
       if (document.getElementById('editor').hidden) location.reload();
       else App.reloadOnClose = true;
     });
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    let reg = null;
+    const check = () => { if (reg && navigator.onLine !== false) reg.update().catch(() => {}); };
+    navigator.serviceWorker.register('sw.js').then((r) => { reg = r; check(); }).catch(() => {});
+    // An installed iPad app is usually resumed, not restarted, so the browser would never look for a new
+    // version. Look whenever the app comes back to the screen, and every 15 minutes.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('pageshow', check);
+    window.addEventListener('online', check);
+    setInterval(check, 15 * 60 * 1000);
+    // for Settings: which version is installed, and "check now"
+    App.version = async () => { try { return (await caches.keys()).filter((k) => /^zeszyt-v\d+$/.test(k)).sort((a, b) => a.slice(8) - b.slice(8)).pop() || ''; } catch (e) { return ''; } };
+    App.checkUpdate = async () => {
+      if (!reg) return 'unsupported';
+      if (navigator.onLine === false) return 'offline';
+      const before = await App.version();
+      try { await reg.update(); } catch (e) { return 'error'; }
+      if (reg.installing || reg.waiting) {
+        // the page restarts by itself as soon as the new version takes over
+        await new Promise((res) => setTimeout(res, 15000));
+      }
+      return (await App.version()) !== before ? 'updated' : 'current';
+    };
   }
   document.getElementById('fileBackup').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) Library.importBackup(f); };
   // iOS: block pinch-zooming the whole page
