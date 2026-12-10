@@ -559,8 +559,10 @@ const Editor = (() => {
     // so a slow highlight or a short pause never cuts the stroke off.
     const isHl = st.tool === 'hl';
     let holdT = 0, snapped = null, still = null, raw = null;
+    // a straight line; one that is almost level or almost upright becomes exactly level / upright
     const hlLine = (x0, y0, x1, y1) => {
-      if (Math.abs(y1 - y0) < Math.abs(x1 - x0) * 0.1) y1 = y0;   // almost level → perfectly level
+      if (Math.abs(y1 - y0) < Math.abs(x1 - x0) * 0.1) y1 = y0;
+      else if (Math.abs(x1 - x0) < Math.abs(y1 - y0) * 0.1) x1 = x0;
       return [x0, y0, 0.5, r1(x1), r1(y1), 0.5];
     };
     const arm = (s) => {
@@ -576,8 +578,11 @@ const Editor = (() => {
           if (!shp) {
             const q = st.pts, m = q.length, ex = q[m - 3] - q[0], ey = q[m - 2] - q[1], chord = Math.hypot(ex, ey);
             let len = 0; for (let i = 3; i < m; i += 3) len += Math.hypot(q[i] - q[i - 3], q[i + 1] - q[i - 2]);
-            if (len > 25 && chord > len * 0.55) shp = { type: 'line', pts: [q[0], q[1], 0.5, q[m - 3], q[m - 2], 0.5] };
+            // ballpoint: holding always makes a straight line; fountain pen only if the stroke was fairly straight
+            const ball = st.kind !== 'fountain';
+            if (len > 25 && chord > 8 && (ball || chord > len * 0.55)) shp = { type: 'line', pts: [q[0], q[1], 0.5, q[m - 3], q[m - 2], 0.5] };
           }
+          if (shp && shp.type === 'line') shp.pts = hlLine(shp.pts[0], shp.pts[1], shp.pts[3], shp.pts[4]);
         }
         if (!shp) return;
         raw = st.pts.slice(); shp.from = raw.length;
@@ -598,7 +603,7 @@ const Editor = (() => {
             let off = 0;
             for (let i = snapped.from; i < raw.length; i += 3) off = Math.max(off, segDist(raw[i], raw[i + 1], x0, y0, x, y));
             if (off > Math.max(st.w * 0.9, 14)) { st.pts = raw; st.sharp = false; snapped = null; raw = null; reqOverlay(); return; }
-            st.pts = isHl ? hlLine(x0, y0, x, y) : [x0, y0, 0.5, r1(x), r1(y), 0.5];
+            st.pts = hlLine(x0, y0, x, y);
             reqOverlay(); return;
           }
           if (Math.hypot(s.x - still.x, s.y - still.y) < 14) return;
