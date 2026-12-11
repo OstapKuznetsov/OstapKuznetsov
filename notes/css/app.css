@@ -331,3 +331,4 @@ textarea.txt-edit { position: absolute; z-index: 3; border: 2px dashed var(--acc
 .tr-hmain b { font-size: 15px; } .tr-hmain span { font-size: 14px; color: var(--muted); }
 .tr-ins { width: 30px; height: 30px; border-radius: 50%; background: #f1f0ec; font-size: 18px; font-weight: 700; flex: none; }
 .tr-empty { color: var(--muted); font-size: 13px; padding: 10px 2px 0; }
+.opt-btn.neat.on { color: var(--accent); font-weight: 700; }
