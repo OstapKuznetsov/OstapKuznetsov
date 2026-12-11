@@ -82,49 +82,97 @@ const Beautify = (() => {
     return out;
   }
 
-  function stroke(flat, w) {
-    const P = pointsOf(flat), n = P.length;
+  // ---- stroke tidying: faithful to what was written (no polygon / blob artefacts) ----
+  function resample(P, step) {
+    const out = [P[0].slice()]; let carry = 0;
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i], d = dist(a, b);
+      let t = step - carry;
+      while (t <= d) { const k = t / d; out.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]); t += step; }
+      carry = d - (t - step);
+    }
+    const last = P[P.length - 1];
+    if (dist(last, out[out.length - 1]) > 0.3) out.push(last.slice()); else out[out.length - 1] = last.slice();
+    return out;
+  }
+  const headingTurn = (a, b, c, d2) => {   // angle between vectors a→b and c→d2
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = d2[0] - c[0], vy = d2[1] - c[1];
+    return Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+  };
+  // landing / lift-off hooks: the first or last few units go in a clearly different direction
+  function trimHooks(P) {
+    const n = P.length;                                                // spacing is ~1 unit here
+    if (n < 40) return P;
+    let a = 0, b = n - 1;
+    if (headingTurn(P[0], P[4], P[4], P[18]) > 1.1) a = 4;
+    if (headingTurn(P[n - 19], P[n - 5], P[n - 5], P[n - 1]) > 1.1) b = n - 5;
+    return a || b < n - 1 ? P.slice(a, b + 1) : P;
+  }
+  // long stretches that are nearly straight become exactly straight
+  function straighten(P, w) {
+    const n = P.length, out = []; let i = 0;
+    const minRun = Math.max(14, 5 * w);
+    while (i < n) {
+      let best = -1;
+      for (let j = i + 1; j < n; j++) {
+        const dx = P[j][0] - P[i][0], dy = P[j][1] - P[i][1], ch = Math.hypot(dx, dy) || 1e-9, tol = 0.7 + 0.025 * ch;
+        let ok = true;
+        for (let k = i + 1; k < j; k++) if (Math.abs((P[k][0] - P[i][0]) * dy - (P[k][1] - P[i][1]) * dx) / ch > tol) { ok = false; break; }
+        if (!ok) break;
+        if (ch >= minRun) best = j;
+      }
+      if (best > 0) {
+        const a = P[i], b = P[best], m = Math.max(2, Math.round(dist(a, b) / 6));
+        for (let k = 0; k < m; k++) { const t = k / m; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+        i = best;
+      } else { out.push(P[i]); i++; }
+    }
+    out.push(P[n - 1]);
+    return out;
+  }
+  // smoothing rounds real corners (v, w, k, the foot of a "t"): put a crisp corner back
+  function sharpen(P) {
+    const n = P.length; if (n < 24) return P;
+    const turn = new Float64Array(n);
+    for (let i = 5; i < n - 5; i++) turn[i] = headingTurn(P[i - 5], P[i], P[i], P[i + 5]);
+    const corners = [];
+    for (let i = 7; i < n - 7; i++) {
+      if (turn[i] < 1.0) continue;
+      let isMax = true; for (let k = -5; k <= 5; k++) if (turn[i + k] > turn[i]) { isMax = false; break; }
+      if (isMax) corners.push(i);
+    }
+    if (!corners.length) return P;
+    const out = []; let pos = 0;
+    for (const c of corners) {
+      if (c - 5 < pos) continue;
+      // tangents just before and after the corner
+      const a0 = P[c - 12 < 0 ? 0 : c - 12], a1 = P[c - 5], b0 = P[c + 5], b1 = P[c + 12 > n - 1 ? n - 1 : c + 12];
+      const d1x = a1[0] - a0[0], d1y = a1[1] - a0[1], d2x = b1[0] - b0[0], d2y = b1[1] - b0[1], cr = d1x * d2y - d1y * d2x;
+      if (Math.abs(cr) < 1e-6) continue;
+      const t = ((b0[0] - a1[0]) * d2y - (b0[1] - a1[1]) * d2x) / cr, X = [a1[0] + d1x * t, a1[1] + d1y * t];
+      if (dist(X, P[c]) > 5) continue;
+      for (let i = pos; i <= c - 5; i++) out.push(P[i]);
+      const L1 = dist(P[c - 5], X), L2 = dist(X, P[c + 5]);
+      for (let k = 1; k <= Math.round(L1); k++) { const f = k / Math.round(L1 || 1); out.push([P[c - 5][0] + (X[0] - P[c - 5][0]) * f, P[c - 5][1] + (X[1] - P[c - 5][1]) * f, P[c][2]]); }
+      for (let k = 1; k <= Math.round(L2); k++) { const f = k / Math.round(L2 || 1); out.push([X[0] + (P[c + 5][0] - X[0]) * f, X[1] + (P[c + 5][1] - X[1]) * f, P[c][2]]); }
+      pos = c + 6;
+    }
+    for (let i = pos; i < n; i++) out.push(P[i]);
+    return out;
+  }
+
+  function stroke(flat, w, opt = {}) {
+    const P0 = pointsOf(flat), n = P0.length;
     if (n < 6) return flat;
-    const len = pathLen(P);
+    const len = pathLen(P0);
     if (len < 3 * w) return flat;                                      // dots and tiny ticks stay as they are
-    const el = asEllipse(P, w);
-    if (el) return el;
-    // already (nearly) straight → one straight line
-    {
-      const a0 = P[0], b0 = P[n - 1], dx = b0[0] - a0[0], dy = b0[1] - a0[1], ch = Math.hypot(dx, dy) || 1e-9;
-      let md = 0; for (let i = 1; i < n - 1; i++) md = Math.max(md, Math.abs((P[i][0] - a0[0]) * dy - (P[i][1] - a0[1]) * dx) / ch);
-      if (ch > len * 0.7 && md <= Math.max(2.0, 0.06 * ch)) return [a0[0], a0[1], P[0][2], b0[0], b0[1], P[n - 1][2]];
-    }
-    // control polygon: only where the pen really turned
-    const V = rdp(P, Math.max(1.0, w * 0.5));
-    if (V.length < 3) {
-      // a straight stroke: exactly straight
-      const a = V[0], b = V[V.length - 1];
-      return [a[0], a[1], P[0][2], b[0], b[1], P[n - 1][2]];
-    }
-    // corners (cusps) stay sharp; everything between them is smoothed
-    const runs = []; let cur = [V[0]];
-    for (let i = 1; i < V.length - 1; i++) {
-      cur.push(V[i]);
-      const a = V[i - 1], b = V[i], c = V[i + 1];
-      let t = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])));
-      if (t > 1.15) { runs.push(cur); cur = [V[i]]; }                  // > ~66° turn = a real corner
-    }
-    cur.push(V[V.length - 1]); runs.push(cur);
-    let S = [];
-    runs.forEach((r, k) => { const c = chaikin(r, 3); S = S.concat(k ? c.slice(1) : c); });
-    // resample evenly and carry the pressure over by distance along the stroke
-    const total = pathLen(S), step = 1.2, m = Math.max(2, Math.ceil(total / step));
-    const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + dist(P[i], P[i - 1]));
-    const pAt = (f) => { const d = f * len; let lo = 0, hi = cum.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d) lo = mid; else hi = mid; } const span = cum[hi] - cum[lo] || 1; return P[lo][2] + (P[hi][2] - P[lo][2]) * ((d - cum[lo]) / span); };
-    const out = []; let seg = 1, acc = 0, segLen = dist(S[1], S[0]);
-    const scum = [0]; for (let i = 1; i < S.length; i++) scum.push(scum[i - 1] + dist(S[i], S[i - 1]));
-    for (let i = 0; i <= m; i++) {
-      const d = Math.min(total, i * total / m);
-      while (seg < S.length - 1 && scum[seg] < d) seg++;
-      const a = S[seg - 1], b = S[seg], span = (scum[seg] - scum[seg - 1]) || 1, f = clamp01((d - scum[seg - 1]) / span);
-      out.push(Math.round((a[0] + (b[0] - a[0]) * f) * 10) / 10, Math.round((a[1] + (b[1] - a[1]) * f) * 10) / 10, Math.round(pAt(total ? d / total : 0) * 100) / 100);
-    }
+    let P = resample(P0, 1.0);                                         // even spacing, so fits are not biased by pen speed
+    if (opt.ellipse !== false) { const el = asEllipse(P, w); if (el) return el; }
+    if (opt.hooks) P = trimHooks(P);
+    if (opt.straight !== false) P = straighten(P, w);
+    if (opt.sharp) P = sharpen(P);   // off by default: it can leave small spikes
+    const out = [];
+    for (const q of P) out.push(Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10, Math.round(q[2] * 100) / 100);
     return out;
   }
   const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -152,9 +200,10 @@ const Beautify = (() => {
     const hs = heights.slice().sort((a, b) => a - b), med = hs[hs.length >> 1] || 0;
     const B = bottoms.filter((_, i) => heights[i] <= med * 1.35 && heights[i] > 2);
     if (B.length >= 3) {
-      const mx = B.reduce((s, q) => s + q[0], 0) / B.length, my = B.reduce((s, q) => s + q[1], 0) / B.length;
-      let sxx = 0, sxy = 0; for (const q of B) { sxx += (q[0] - mx) ** 2; sxy += (q[0] - mx) * (q[1] - my); }
-      if (sxx > 400) rot = -Math.max(-0.17, Math.min(0.17, Math.atan(sxy / sxx))) * 0.9;
+      // Theil–Sen: the median of all pairwise slopes, so a few odd letters (tails, high strokes) do not tilt the line
+      const sl = [];
+      for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) if (Math.abs(B[j][0] - B[i][0]) > 12) sl.push((B[j][1] - B[i][1]) / (B[j][0] - B[i][0]));
+      if (sl.length >= 2) { sl.sort((x, y) => x - y); const m = sl[sl.length >> 1]; rot = -Math.max(-0.17, Math.min(0.17, Math.atan(m))) * 0.9; }
     }
     // slant of the near-vertical stretches, measured after levelling
     let wsum = 0, asum = 0;
