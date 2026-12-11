@@ -12,7 +12,7 @@ const Editor = (() => {
 
   // ---------- tool settings (remembered between sessions) ----------
   const DEF = {
-    pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b', brush: 'stars', bw: 26 },
+    pen: { kind: 'fountain', c: '#1c1c1e', w: 3.2, custom: '#8a5a2b', brush: 'stars', bw: 26, neat: false },
     cover: { c: '#4263eb' },
     smooth: 2,   // hand-writing smoothing: 0 off, 1 medium, 2 strong
     hl: { c: '#ffd43b', w: 24, custom: '#ff8fb1' },
@@ -93,7 +93,7 @@ const Editor = (() => {
     if (!$('pagesPanel').hidden) renderPanel();
   }
   function close() {
-    commitText(); clearSel(); flush();
+    commitText(); clearSel(); neatFinish(); flush();
     Widgets.closeAll(); document.querySelectorAll('.tool.live').forEach((b) => b.classList.remove('live'));
     pe.forEach(releaseCanvas);
     world.innerHTML = ''; pe = []; pages = []; nb = null;
@@ -355,8 +355,8 @@ const Editor = (() => {
       if (!$('pagesPanel').hidden) renderPanel();
     }
   }
-  function undo() { commitText(); clearSel(); const en = undoStack.pop(); if (en) applyEntry(en, redoStack); updateUndoBtns(); }
-  function redo() { commitText(); clearSel(); const en = redoStack.pop(); if (en) applyEntry(en, undoStack); updateUndoBtns(); }
+  function undo() { neatCancel(); commitText(); clearSel(); const en = undoStack.pop(); if (en) applyEntry(en, redoStack); updateUndoBtns(); }
+  function redo() { neatCancel(); commitText(); clearSel(); const en = redoStack.pop(); if (en) applyEntry(en, undoStack); updateUndoBtns(); }
   function updateUndoBtns() { $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length; }
 
   // ======================= input =======================
@@ -627,14 +627,45 @@ const Editor = (() => {
         clearTimeout(holdT);
         live = null;
         if (!st.sharp) st.pts = smoothPts(st.pts);
+        const neat = tool === 'pen' && O.pen.neat && st.kind !== 'stamp' && !st.sharp;
+        if (neat) st.pts = Beautify.stroke(st.pts, st.w);
         const page = pages[pi];
         pushUndo(pi);
         page.items = [...page.items, st];
         inkStroke(pi, st);
         markDirty(page); drawOverlay();
+        if (neat) neatAdd(pi, st);
       },
       cancel() { clearTimeout(holdT); live = null; drawOverlay(); },
     };
+  }
+
+  // ---------- "ładne pismo": after a short pause the word / line just written is made upright and level ----------
+  let neatG = null;   // { pi, ids, x0, y0, x1, y1, timer }
+  function neatAdd(pi, st) {
+    const b = R.strokeBBox(st), lh = 60;
+    if (neatG && neatG.pi === pi && b.x < neatG.x1 + 190 && b.x + b.w > neatG.x0 - 190 && b.y < neatG.y1 + lh && b.y + b.h > neatG.y0 - lh) {
+      neatG.ids.push(st.id); neatG.x0 = Math.min(neatG.x0, b.x); neatG.y0 = Math.min(neatG.y0, b.y); neatG.x1 = Math.max(neatG.x1, b.x + b.w); neatG.y1 = Math.max(neatG.y1, b.y + b.h);
+    } else {
+      neatFinish();
+      neatG = { pi, ids: [st.id], x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, timer: 0 };
+    }
+    clearTimeout(neatG.timer); neatG.timer = setTimeout(neatFinish, 1500);
+  }
+  function neatCancel() { if (neatG) { clearTimeout(neatG.timer); neatG = null; } }
+  function neatFinish() {
+    const g = neatG; neatG = null;
+    if (!g) return;
+    clearTimeout(g.timer);
+    const page = pages[g.pi];
+    if (!page || !O.pen.neat) return;
+    const ids = new Set(g.ids), list = page.items.filter((it) => it.t === 'stroke' && ids.has(it.id));
+    if (list.length < 3) return;
+    const t = Beautify.analyse(list);
+    if (!t) return;
+    pushUndo(g.pi);
+    page.items = page.items.map((it) => (ids.has(it.id) && it.t === 'stroke' ? { ...it, pts: Beautify.apply(it.pts, t) } : it));
+    refreshPage(g.pi); markDirty(page);
   }
 
   // ---------- ruler: a straight line along the ruler's edge ----------
@@ -1428,7 +1459,12 @@ const Editor = (() => {
         });
         R.preloadStamps(O.pen.brush || 'stars');
         sep(); sizes(O.pen, 'bw', [16, 26, 40]); sep(); smoothBtn();
-      } else { sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn(); }
+      } else {
+        sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn();
+        const nb2 = UI.h(`<button class="opt-btn plain neat ${O.pen.neat ? 'on' : ''}" title="Poprawia litery, które piszesz: wygładza krzywe, prostuje kreski, zaokrągla „o” i wyrównuje słowo">✨ Ładne pismo: ${O.pen.neat ? 'wł.' : 'wył.'}</button>`);
+        nb2.onclick = () => { O.pen.neat = !O.pen.neat; if (!O.pen.neat) neatFinish(); saveOpts(); renderOpts(); UI.toast(O.pen.neat ? 'Ładne pismo włączone: litery poprawiają się same' : 'Ładne pismo wyłączone', 1600); };
+        box.appendChild(nb2);
+      }
     } else if (tool === 'hl') {
       colors(O.hl); sep(); sizes(O.hl, 'w', HL_SIZES);
     } else if (tool === 'eraser') {
