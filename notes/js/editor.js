@@ -627,20 +627,22 @@ const Editor = (() => {
         clearTimeout(holdT);
         live = null;
         if (!st.sharp) st.pts = smoothPts(st.pts);
-        const neat = tool === 'pen' && O.pen.neat && st.kind !== 'stamp' && !st.sharp;
-        if (neat) st.pts = Beautify.stroke(st.pts, st.w);
+        const nm = tool === 'pen' && st.kind !== 'stamp' && !st.sharp ? neatMode() : false;
+        if (nm) st.pts = Beautify.stroke(st.pts, st.w);
         const page = pages[pi];
         pushUndo(pi);
         page.items = [...page.items, st];
         inkStroke(pi, st);
         markDirty(page); drawOverlay();
-        if (neat) neatAdd(pi, st);
+        if (nm === 'line') neatAdd(pi, st);
       },
       cancel() { clearTimeout(holdT); live = null; drawOverlay(); },
     };
   }
 
   // ---------- "ładne pismo": after a short pause the word / line just written is made upright and level ----------
+  // O.pen.neat: false | 'stroke' (tidy every stroke) | 'line' (also level and straighten the whole word / line)
+  const neatMode = () => (O.pen.neat === true ? 'stroke' : O.pen.neat || false);
   let neatG = null;   // { pi, ids, x0, y0, x1, y1, timer }
   function neatAdd(pi, st) {
     const b = R.strokeBBox(st), lh = 60;
@@ -658,7 +660,7 @@ const Editor = (() => {
     if (!g) return;
     clearTimeout(g.timer);
     const page = pages[g.pi];
-    if (!page || !O.pen.neat) return;
+    if (!page || neatMode() !== 'line') return;
     const ids = new Set(g.ids), list = page.items.filter((it) => it.t === 'stroke' && ids.has(it.id));
     if (list.length < 3) return;
     const t = Beautify.analyse(list);
@@ -1461,8 +1463,13 @@ const Editor = (() => {
         sep(); sizes(O.pen, 'bw', [16, 26, 40]); sep(); smoothBtn();
       } else {
         sep(); colors(O.pen); sep(); sizes(O.pen, 'w', PEN_SIZES); sep(); smoothBtn();
-        const nb2 = UI.h(`<button class="opt-btn plain neat ${O.pen.neat ? 'on' : ''}" title="Poprawia litery, które piszesz: wygładza krzywe, prostuje kreski, zaokrągla „o” i wyrównuje słowo">✨ Ładne pismo: ${O.pen.neat ? 'wł.' : 'wył.'}</button>`);
-        nb2.onclick = () => { O.pen.neat = !O.pen.neat; if (!O.pen.neat) neatFinish(); saveOpts(); renderOpts(); UI.toast(O.pen.neat ? 'Ładne pismo włączone: litery poprawiają się same' : 'Ładne pismo wyłączone', 1600); };
+        const NEAT = [[false, 'wył.'], ['stroke', 'litery'], ['line', 'litery + linia']];
+        const cur = neatMode();
+        const nb2 = UI.h(`<button class="opt-btn plain neat ${cur ? 'on' : ''}" title="Poprawia pismo rysikiem">✨ Ładne pismo: ${NEAT.find((x) => x[0] === cur)[1]}</button>`);
+        nb2.onclick = () => UI.menu(nb2, [{ label: 'Ładne pismo' },
+          { text: 'Wyłączone', check: !cur, on: () => { neatFinish(); O.pen.neat = false; saveOpts(); renderOpts(); } },
+          { text: 'Poprawiaj litery (okrągłe „o”, proste kreski)', check: cur === 'stroke', on: () => { neatFinish(); O.pen.neat = 'stroke'; saveOpts(); renderOpts(); } },
+          { text: 'Litery + wyrównaj słowo i linię', check: cur === 'line', on: () => { O.pen.neat = 'line'; saveOpts(); renderOpts(); } }], { align: 'left' });
         box.appendChild(nb2);
       }
     } else if (tool === 'hl') {
